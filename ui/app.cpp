@@ -52,6 +52,13 @@
 #include <QSizeGrip>
 #include <QWindow>
 #include <QTime>
+#ifdef Q_OS_LINUX
+#include "linux_panel.hpp"
+#include <QAction>
+#include <QCloseEvent>
+#include <QMenu>
+#include <QSystemTrayIcon>
+#endif
 #ifdef LOGI_GUI_TEST
 #include <QtTest/QTest>
 #include <QElapsedTimer>
@@ -210,9 +217,91 @@ private:QVariantAnimation animation_;qreal position_{};
 };
 
 class Window : public QMainWindow {
+#ifdef Q_OS_LINUX
+public:
+    bool enableTray(bool forceCloseToTray = false) {
+        if (forceCloseToTray) prefs_.close_to_tray = true;
+        if (closeToTrayToggle_) {
+            const QSignalBlocker block(closeToTrayToggle_);
+            closeToTrayToggle_->setChecked(prefs_.close_to_tray);
+        }
+        if (!QSystemTrayIcon::isSystemTrayAvailable()) return false;
+        if (!tray_) {
+            const auto icon = windowIcon().isNull() ? QIcon(QStringLiteral(":/assets/project.png")) : windowIcon();
+            tray_ = new QSystemTrayIcon(icon, this);
+            auto* menu = new QMenu(this);
+            auto restore = [this] { showNormal(); raise(); activateWindow(); };
+            trayStatusAction_ = menu->addAction(QStringLiteral("设备未连接 · 后台状态未知"));
+            trayStatusAction_->setEnabled(false);
+            menu->addSeparator();
+            menu->addAction(QStringLiteral("打开设置"), this, restore);
+            trayReloadAction_ = menu->addAction(QStringLiteral("重载配置"), this, [this] {
+                saveTimer_.stop();
+                validateDraft(false);
+            });
+            trayStartAction_ = menu->addAction(QStringLiteral("启动后台"), this, [this] {
+                saveTimer_.stop();
+                validateDraft(true);
+            });
+            trayStopAction_ = menu->addAction(QStringLiteral("停止后台"), this, [this] {
+                submit({QStringLiteral("stop"), {QStringLiteral("stop")}, [this](bool ok, const QString&, const QString& error) {
+                    message(ok ? QStringLiteral("后台已停止并恢复标准输入。") : error, !ok);
+                    QTimer::singleShot(700, this, [this] { refreshAgent(); });
+                }});
+            });
+            menu->addSeparator();
+            menu->addAction(QStringLiteral("退出"), this, [this] {
+                if (tray_) tray_->hide();
+                QApplication::quit();
+            });
+            tray_->setContextMenu(menu);
+            tray_->setToolTip(QStringLiteral("Logi Options Open"));
+            connect(tray_, &QSystemTrayIcon::activated, this, [restore](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) restore();
+            });
+        }
+        tray_->show();
+        updateTraySummary();
+        return true;
+    }
+
+    bool hudNotificationsEnabled() const { return prefs_.hud_notifications; }
+    bool closeToTrayEnabled() const { return prefs_.close_to_tray; }
+    void setHudNotificationsEnabled(bool on) {
+        prefs_.hud_notifications = on;
+        if (hudNotifyToggle_) {
+            const QSignalBlocker block(hudNotifyToggle_);
+            hudNotifyToggle_->setChecked(on);
+        }
+        saveLinuxPrefs();
+    }
+    void setCloseToTrayEnabled(bool on) {
+        prefs_.close_to_tray = on;
+        if (closeToTrayToggle_) {
+            const QSignalBlocker block(closeToTrayToggle_);
+            closeToTrayToggle_->setChecked(on);
+        }
+        if (on) enableTray(false);
+        saveLinuxPrefs();
+    }
+
+protected:
+    void closeEvent(QCloseEvent* event) override {
+        if (prefs_.close_to_tray && tray_ && tray_->isVisible() &&
+            QSystemTrayIcon::isSystemTrayAvailable() && !qApp->isSavingSession()) {
+            hide();
+            event->ignore();
+            return;
+        }
+        QMainWindow::closeEvent(event);
+    }
+#endif
 public:
     explicit Window(QString config, bool runtime = true, bool refreshOnOpen = true)
         : config_(std::move(config)), runtime_(runtime) {
+#ifdef Q_OS_LINUX
+        if (runtime_) prefs_ = loo_linux::load_ui_prefs(loo_linux::ui_prefs_path_for(config_.toStdString()));
+#endif
         setWindowTitle(QString::fromLatin1(title));
         setWindowFlag(Qt::FramelessWindowHint);
         resize(1240, 800);
@@ -264,19 +353,83 @@ public:
         tabs->addTab(smartPage(), QStringLiteral("Smart Actions"));
         tabs->addTab(ringPage(), QStringLiteral("Actions Ring"));
         tabs->addTab(advancedPage(), QStringLiteral("Configuration"));
+#ifdef Q_OS_LINUX
+        pairingPage_ = new loo_ui::linux_panel::PairingPage(
+            [this](const QString& key, const QStringList& args,
+                   std::function<void(bool, const QString&, const QString&)> cb) {
+                submit({key, args, std::move(cb)});
+            },
+            [this](unsigned slot) {
+                submit({QStringLiteral("switch-host"), {QStringLiteral("switch-host"), QString::number(slot)},
+                    [this, slot](bool ok, const QString&, const QString& error) {
+                        message(ok ? QStringLiteral("已请求切换至主机槽位 %1。").arg(slot) : error, !ok);
+                        if (ok) {
+                            notifyHud(QStringLiteral("Easy-Switch 主机切换"),
+                                      QStringLiteral("已切换至主机槽位 %1").arg(slot));
+                            QTimer::singleShot(1200, this, [this] {
+                                refreshAll();
+                                if (pairingPage_) pairingPage_->refresh();
+                            });
+                        }
+                    }});
+            });
+        tabs->addTab(pairingPage_, QStringLiteral("Easy-Switch"));
+        flowPage_ = new loo_ui::linux_panel::FlowPage(
+            prefs_,
+            [this](const QString& titleText, const QString& bodyText) { notifyHud(titleText, bodyText); },
+            [this](const loo_linux::UiPrefs& updated) {
+                prefs_ = updated;
+                saveLinuxPrefs();
+            });
+        tabs->addTab(flowPage_, QStringLiteral("Flow"));
+#else
         tabs->addTab(informationPage(QStringLiteral("Easy-Switch"),QStringLiteral("按下鼠标底部的 Easy-Switch 按钮，在已配对的电脑之间切换。")),QStringLiteral("Easy-Switch"));
         tabs->addTab(informationPage(QStringLiteral("Flow"),QStringLiteral("当前版本尚未实现跨电脑跟随和剪贴板。")),QStringLiteral("Flow"));
-        auto* settings=new QWidget;auto* settingsLayout=new QVBoxLayout(settings);settingsLayout->setContentsMargins(60,60,60,60);
+#endif
+        auto* settings=new QWidget;auto* settingsLayout=new QVBoxLayout(settings);settingsLayout->setContentsMargins(60,40,60,40);
         settingsLayout->addWidget(new QLabel(QStringLiteral("设置")));settingsLayout->addWidget(device_);
         settingsLayout->addWidget(new QLabel(QStringLiteral("独立第三方实验软件 · 无需安装原版 Options+")));
         agent_ = new QLabel(QStringLiteral("后台状态未读取"), settings);settingsLayout->addWidget(agent_);
         auto* controls=new QHBoxLayout;start_=new QPushButton(QStringLiteral("启动后台"));stop_=new QPushButton(QStringLiteral("停止后台"));
         controls->addWidget(start_);controls->addWidget(stop_);controls->addStretch();settingsLayout->addLayout(controls);
+#ifdef Q_OS_LINUX
+        closeToTrayToggle_ = new Toggle(QStringLiteral("关闭窗口时最小化到系统托盘"), settings);
+        closeToTrayToggle_->setObjectName(QStringLiteral("closeToTrayToggle"));
+        closeToTrayToggle_->setChecked(prefs_.close_to_tray);
+        settingsLayout->addWidget(closeToTrayToggle_);
+        connect(closeToTrayToggle_, &QCheckBox::toggled, this, [this](bool checked) {
+            prefs_.close_to_tray = checked;
+            if (checked && !enableTray(false)) {
+                message(QStringLiteral("当前桌面环境无可用系统托盘；已保存偏好。"));
+            }
+            saveLinuxPrefs();
+        });
+        hudNotifyToggle_ = new Toggle(QStringLiteral("桌面 HUD 通知（DPI / 滚轮 / 切换 / 低电量）"), settings);
+        hudNotifyToggle_->setObjectName(QStringLiteral("hudNotifyToggle"));
+        hudNotifyToggle_->setChecked(prefs_.hud_notifications);
+        settingsLayout->addWidget(hudNotifyToggle_);
+        connect(hudNotifyToggle_, &QCheckBox::toggled, this, [this](bool checked) {
+            prefs_.hud_notifications = checked;
+            saveLinuxPrefs();
+        });
+#endif
         auto* advanced=new QPushButton(QStringLiteral("高级配置"));settingsLayout->addWidget(advanced);settingsLayout->addStretch();
         auto* transfers=new QHBoxLayout;
         auto* exportConfig=new QPushButton(QStringLiteral("导出配置"));exportConfig->setObjectName("exportConfiguration");
         auto* importConfig=new QPushButton(QStringLiteral("导入配置"));importConfig->setObjectName("importConfiguration");
-        transfers->addWidget(exportConfig);transfers->addWidget(importConfig);transfers->addStretch();settingsLayout->addLayout(transfers);
+        transfers->addWidget(exportConfig);transfers->addWidget(importConfig);
+#ifdef Q_OS_LINUX
+        auto* importOptionsPlus = new QPushButton(QStringLiteral("导入 Options+"), settings);
+        importOptionsPlus->setObjectName(QStringLiteral("importOptionsPlus"));
+        transfers->addWidget(importOptionsPlus);
+        connect(importOptionsPlus, &QPushButton::clicked, this, [this] {
+            const auto source = QFileDialog::getOpenFileName(
+                this, QStringLiteral("选择原版 Options+ settings.db 或 JSON"), {},
+                QStringLiteral("Options+ 配置 (*.db *.json);;所有文件 (*)"));
+            if (!source.isEmpty()) importOptionsPlusFile(source);
+        });
+#endif
+        transfers->addStretch();settingsLayout->addLayout(transfers);
         connect(exportConfig,&QPushButton::clicked,this,[this]{
             const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出配置"),QStringLiteral("LogiOptionsOpen-backup.ini"),QStringLiteral("配置备份 (*.ini)"));
             if(!path.isEmpty())exportConfiguration(path);
@@ -331,7 +484,13 @@ public:
         status_->setMinimumHeight(24);
         layout->addWidget(status_);
         setCentralWidget(central);
-        connect(profile_, &QComboBox::currentIndexChanged, this, [this] { if (!loading_) setEditors(draft_); });
+        connect(profile_, &QComboBox::currentIndexChanged, this, [this] {
+            if (loading_) return;
+            setEditors(draft_);
+#ifdef Q_OS_LINUX
+            notifyHud(QStringLiteral("配置文件已切换"), profile_->currentText());
+#endif
+        });
         connect(addProfile, &QPushButton::clicked, this, [this] {
             const auto rawName = profileName_->text().trimmed().toLower();
             if (rawName.isEmpty() || rawName.contains('[') || rawName.contains(']') || rawName.contains('\n') ||
@@ -454,7 +613,22 @@ public:
         }
         thumbInvertSupported_ = settings.value(QStringLiteral("thumb-invert")).isDouble();
         updateThumbInvert();
-        battery_->setText(object.value("battery").isDouble()?QStringLiteral("%1%  ▰").arg(object.value("battery").toInt()):QStringLiteral("电量 —"));
+        const auto batVal = object.value(QStringLiteral("battery"));
+        battery_->setText(batVal.isDouble()?QStringLiteral("%1%  ▰").arg(batVal.toInt()):QStringLiteral("电量 —"));
+#ifdef Q_OS_LINUX
+        lastDeviceSummary_ = object.value(QStringLiteral("device")).toString(QStringLiteral("HID++ mouse"));
+        if (batVal.isDouble()) {
+            const int level = batVal.toInt();
+            lastDeviceSummary_ += QStringLiteral(" (%1%)").arg(level);
+            if (level >= 0 && level <= 15 && !lowBatteryNotified_) {
+                notifyHud(QStringLiteral("鼠标低电量警告"), QStringLiteral("电量仅剩 %1%，请及时充电。").arg(level));
+                lowBatteryNotified_ = true;
+            } else if (level > 20) {
+                lowBatteryNotified_ = false;
+            }
+        }
+        updateTraySummary();
+#endif
         updatePointerSummary();
         loading_ = false;
     }
@@ -1010,6 +1184,10 @@ private:
                 for (auto* check : checks_) check->setEnabled(false);
                 message(error.isEmpty() ? QStringLiteral("Invalid device status response.") : error, true);
             }
+#ifdef Q_OS_LINUX
+            lastDeviceSummary_ = QStringLiteral("设备未连接");
+            updateTraySummary();
+#endif
         }});
         refreshAgent();
     }
@@ -1029,14 +1207,30 @@ private:
             agent_->setText(running ? QStringLiteral("Backend running · device readiness shown separately") : QStringLiteral("Backend stopped"));
             start_->setEnabled(!running);
             stop_->setEnabled(running);
+#ifdef Q_OS_LINUX
+            updateTraySummary();
+#endif
         }});
     }
 
     void setSetting(const QString& setting, int value) {
         if (loading_) return;
         submit({QStringLiteral("set:") + setting, {QStringLiteral("set"), setting, QString::number(value)},
-            [this, setting](bool ok, const QString&, const QString& error) {
+            [this, setting, value](bool ok, const QString&, const QString& error) {
                 message(ok ? QStringLiteral("已应用并核对设备设置。") : error, !ok);
+#ifdef Q_OS_LINUX
+                if (ok) {
+                    if (setting == QStringLiteral("dpi")) {
+                        notifyHud(QStringLiteral("指针灵敏度已调整"), QStringLiteral("%1 DPI").arg(value));
+                    } else if (setting == QStringLiteral("smartshift")) {
+                        notifyHud(QStringLiteral("SmartShift 模式"),
+                                  value > 0 ? QStringLiteral("自动切换阈值: %1").arg(value) : QStringLiteral("已关闭 SmartShift"));
+                    } else if (setting == QStringLiteral("ratchet")) {
+                        notifyHud(QStringLiteral("滚轮模式已切换"),
+                                  value ? QStringLiteral("逐行模式 (Ratchet)") : QStringLiteral("自由滚动 (Free-Spin)"));
+                    }
+                }
+#endif
                 if(ok)updatePointerSummary();
                 refreshAll();
             }});
@@ -1128,6 +1322,115 @@ private:
     QTimer saveTimer_, processTimer_;
     std::deque<Task> tasks_;
     std::optional<Task> active_;
+#ifdef Q_OS_LINUX
+    void notifyHud(const QString& summary, const QString& body) {
+        if (!runtime_) return;
+        loo_ui::linux_panel::sendHudNotification(summary, body, tray_, prefs_.hud_notifications);
+    }
+    void saveLinuxPrefs() {
+        if (!runtime_) return;
+        loo_linux::save_ui_prefs(loo_linux::ui_prefs_path_for(config_.toStdString()), prefs_);
+    }
+    void updateTraySummary() {
+        if (!tray_) return;
+        const QString daemonState = backendRunning_ ? QStringLiteral("后台运行中") : QStringLiteral("后台已停止");
+        const QString text = lastDeviceSummary_ + QStringLiteral(" · ") + daemonState;
+        tray_->setToolTip(QStringLiteral("Logi Options Open · ") + text);
+        if (trayStatusAction_) trayStatusAction_->setText(text);
+        if (trayStartAction_) trayStartAction_->setEnabled(!backendRunning_);
+        if (trayStopAction_) trayStopAction_->setEnabled(backendRunning_);
+    }
+    void importOptionsPlusFile(const QString& source) {
+        if (active_ || !tasks_.empty() || saveTimer_.isActive()) {
+            message(QStringLiteral("请等待当前设置保存完成。"), true);
+            return;
+        }
+        auto dir = std::make_shared<QTemporaryDir>();
+        if (!dir->isValid()) {
+            message(QStringLiteral("无法创建临时导入目录。"), true);
+            return;
+        }
+        const auto staged = dir->filePath(QStringLiteral("mappings.ini"));
+        if (QFileInfo::exists(config_)) {
+            const auto existing = readFile(config_).toUtf8();
+            if (!writeFile(staged, existing)) {
+                message(QStringLiteral("无法读取当前配置文件。"), true);
+                return;
+            }
+        }
+        const auto previous = readFile(config_);
+        const auto revision = revision_;
+        centralWidget()->setEnabled(false);
+        submit({QStringLiteral("import-options-plus"),
+                {QStringLiteral("import-options-plus"), source, staged},
+                [this, dir, staged, previous, revision](bool ok, const QString& output, const QString& error) {
+                    centralWidget()->setEnabled(true);
+                    if (!ok) {
+                        message(QStringLiteral("导入 Options+ 失败：") + error, true);
+                        return;
+                    }
+                    if (revision != revision_ || readFile(config_) != previous) {
+                        message(QStringLiteral("配置已更改，导入已取消。"), true);
+                        return;
+                    }
+                    const auto importedBytes = readFile(staged).toUtf8();
+                    if (importedBytes.isEmpty() || !writeFile(config_, importedBytes)) {
+                        message(QStringLiteral("无法保存导入的 Options+ 配置。"), true);
+                        return;
+                    }
+                    ++revision_;
+                    draft_ = QString::fromUtf8(importedBytes);
+                    {
+                        QSignalBlocker block(profile_);
+                        profile_->clear();
+                        profile_->addItem(QStringLiteral("全局设置"), QStringLiteral("global"));
+                    }
+                    setEditors(draft_);
+                    rebuildProfiles();
+
+                    const auto summaryObj = QJsonDocument::fromJson(output.toUtf8()).object();
+                    if (summaryObj.value(QStringLiteral("battery_notify")).isBool()) {
+                        setHudNotificationsEnabled(summaryObj.value(QStringLiteral("battery_notify")).toBool());
+                    }
+
+                    auto backup = std::make_shared<loo_backup::Configuration>(
+                        loo_backup::decode(std::string_view(importedBytes.constData(), importedBytes.size())));
+                    if (backup->settings[0] && !dpiChoices_.isEmpty() && !dpiChoices_.contains(*backup->settings[0])) {
+                        const int targetDpi = static_cast<int>(*backup->settings[0]);
+                        int nearest = dpiChoices_.front();
+                        for (int choice : dpiChoices_) {
+                            if (std::abs(choice - targetDpi) < std::abs(nearest - targetDpi))
+                                nearest = choice;
+                        }
+                        backup->settings[0] = static_cast<unsigned>(nearest);
+                    }
+                    const bool canApplyLive = backendRunning_ && confirmedSettings_.value(QStringLiteral("dpi")).isDouble();
+                    if (!canApplyLive) {
+                        message(QStringLiteral("已导入 Options+ 参数到 mappings.ini；连接鼠标并启动后台后将应用设备参数。"));
+                        return;
+                    }
+                    submit({QStringLiteral("import-op-reload"), {QStringLiteral("reload"), config_},
+                        [this, backup](bool okay, const QString& out, const QString& failure) {
+                            const auto outcome = loo_ui::platform::reloadResult(
+                                okay, QJsonDocument::fromJson(out.toUtf8()).object());
+                            if (outcome != loo_ui::platform::ReloadResult::Applied) {
+                                message(QStringLiteral("配置已保存，但后台尚未确认应用：") + failure, true);
+                                return;
+                            }
+                            applyImportedSettings(backup, 0, {});
+                        }});
+                }});
+    }
+
+    loo_linux::UiPrefs prefs_;
+    QSystemTrayIcon* tray_{};
+    QAction *trayStatusAction_{}, *trayReloadAction_{}, *trayStartAction_{}, *trayStopAction_{};
+    Toggle *closeToTrayToggle_{}, *hudNotifyToggle_{};
+    loo_ui::linux_panel::PairingPage* pairingPage_{};
+    loo_ui::linux_panel::FlowPage* flowPage_{};
+    QString lastDeviceSummary_{QStringLiteral("设备未连接")};
+    bool lowBatteryNotified_{false};
+#endif
 };
 
 int selfTest() {
@@ -1146,6 +1449,12 @@ int selfTest() {
         {QStringLiteral("settings"), QJsonObject{{QStringLiteral("dpi"), 1600},
             {QStringLiteral("smartshift"), 25}, {QStringLiteral("hires"), 1}, {QStringLiteral("invert"), 0}}}});
     if (!window.fixtureStateCorrect()) return 4;
+#ifdef Q_OS_LINUX
+    window.enableTray(false); // Must degrade gracefully under offscreen/headless mode.
+    window.setCloseToTrayEnabled(true);
+    window.setHudNotificationsEnabled(false);
+    if (!window.closeToTrayEnabled() || window.hudNotificationsEnabled()) return 6;
+#endif
     if (QFileInfo::exists(path)) return 5; // No config, acceptance marker, CLI, or HID access in this test.
     return 0;
 }
@@ -1210,9 +1519,24 @@ int interactionTests() {
         return condition();
     };
     auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("pages"));
+#ifdef Q_OS_LINUX
+    QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav5")), Qt::LeftButton);
+    if (!window.findChild<QPushButton*>(QStringLiteral("openBluetoothPair"))->isVisible()) return 60;
+    QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav6")), Qt::LeftButton);
+    auto* flowPin = window.findChild<QLineEdit*>(QStringLiteral("flowPin"));
+    if (!flowPin || flowPin->echoMode() != QLineEdit::Password) return 61;
+    QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("generateFlowPin")), Qt::LeftButton);
+    if (flowPin->text().isEmpty()) return 62;
+    flowPin->clear();
+#endif
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav7")),Qt::LeftButton);
     if(!window.findChild<QPushButton*>(QStringLiteral("exportConfiguration"))->isVisible() ||
        !window.findChild<QPushButton*>(QStringLiteral("importConfiguration"))->isVisible())return 50;
+#ifdef Q_OS_LINUX
+    if (!window.findChild<QPushButton*>(QStringLiteral("importOptionsPlus"))->isVisible() ||
+        !window.findChild<QCheckBox*>(QStringLiteral("closeToTrayToggle"))->isVisible() ||
+        !window.findChild<QCheckBox*>(QStringLiteral("hudNotifyToggle"))->isVisible()) return 63;
+#endif
     const auto backupPath=directory.filePath(QStringLiteral("backup.ini"));
     if(!window.exportConfiguration(backupPath))return 51;
     const auto backup=loo_backup::decode(readFile(backupPath).toUtf8().toStdString());
@@ -1391,6 +1715,12 @@ int main(int argc, char** argv) {
     const auto configIndex=arguments.indexOf(QStringLiteral("--config"));
     if(configIndex>=0 && configIndex+1>=arguments.size()){qCritical("--config requires a configuration path");return 2;}
     Window window(configIndex>=0?QFileInfo(arguments[configIndex+1]).absoluteFilePath():configPath());
+#ifdef Q_OS_LINUX
+    window.setWindowIcon(QIcon(QStringLiteral(":/assets/project.png")));
+    const bool trayMode = arguments.contains(QStringLiteral("--tray"));
+    if (!trayMode || !window.enableTray(true)) window.show();
+#else
     window.show();
+#endif
     return application.exec();
 }

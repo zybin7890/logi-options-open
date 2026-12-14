@@ -1,9 +1,16 @@
-# GNOME 46 exposes Meta-14. Build only when the optional GNOME provider is selected.
-enable_language(C)
+# GNOME 46 exposes Meta-14. Check via pkg-config and introspection tools so
+# builds without mutter dev headers skip only the C helper while keeping JS metadata.
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(MUTTER REQUIRED IMPORTED_TARGET libmutter-14)
-find_program(G_IR_SCANNER g-ir-scanner REQUIRED)
-find_program(G_IR_COMPILER g-ir-compiler REQUIRED)
+pkg_check_modules(MUTTER QUIET IMPORTED_TARGET libmutter-14)
+find_program(G_IR_SCANNER g-ir-scanner)
+find_program(G_IR_COMPILER g-ir-compiler)
+
+if(NOT MUTTER_FOUND OR NOT G_IR_SCANNER OR NOT G_IR_COMPILER)
+    message(STATUS "GNOME mutter C bridge skipped (MUTTER_FOUND=${MUTTER_FOUND}, g-ir-scanner=${G_IR_SCANNER}, g-ir-compiler=${G_IR_COMPILER}); JS extension metadata will still be installed.")
+    return()
+endif()
+
+enable_language(C)
 add_library(logi-clipboard SHARED clipboard-source.c)
 set_target_properties(logi-clipboard PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED YES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native")

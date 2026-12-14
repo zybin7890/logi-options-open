@@ -1,4 +1,5 @@
 <RCC><qresource prefix="/assets">
+<file alias="project.png">assets/project.png</file>
 <file alias="side.png">assets/side.png</file>
 <file alias="front.png">assets/front.png</file>
 <file alias="back.png">assets/back.png</file>

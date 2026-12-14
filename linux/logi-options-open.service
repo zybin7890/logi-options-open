@@ -5,7 +5,7 @@ PartOf=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/logi-cli run
+ExecStart=/usr/bin/logi-cli run
 Restart=on-abnormal
 RestartSec=2s
 KillMode=mixed

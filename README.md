@@ -38,7 +38,7 @@
 | 应用专属配置、全局快捷键 | 已实现 | X11；原生 GNOME/KDE Wayland 已通过实际桌面交互测试，鼠标硬件待验收 |
 | Smart Actions、Actions Ring | 桌面编辑器、`DateTime`/`Widget`/`HostSwitch` 等动作、`.lp5`/`.lp4`/`.ini` 导入导出与槽位拖拽 | 结构化动作编辑、序列、原生环形菜单与子目录；原生剪贴板文本输入 |
 | HTTP API / MCP stdio / CLI | 已提供 | 已适配支持的 Linux 命令 |
-| Flow、配对、HUD 通知、托盘/配置迁移 | `windows-native` 已实现（Flow 已完成本地环回与协议单测；多机跨屏与蓝牙真机配对流程待多机验收）；固件更新不支持 | 未实现 |
+| Flow、配对、HUD 通知、托盘/配置迁移 | `windows-native` 已实现（Flow 已完成本地环回与协议单测；多机跨屏与蓝牙真机配对流程待多机验收）；固件更新不支持 | 已实现：系统托盘（`--tray` 与关闭最小化到托盘）、freedesktop DBus HUD 通知、Options+ `settings.db`/JSON 一键导入、Bolt/蓝牙配对助手、Flow 局域网发现与剪贴板同步（已完成 `127.0.0.1` 双实例环回单测；多机跨屏与真机配对流程待实机验收）；固件更新不支持 |
 
 Windows 设备验证来自本项目开发过程；不意味着所有 Logitech 设备均兼容。Linux 的桌面/内核输入测试不等于鼠标硬件测试。Wayland 的应用识别、全局快捷键和 Text 输入通过原生 GNOME/KDE 桌面桥接实现，详见 [Linux 说明](linux/README.md#native-wayland-integration)。未启用对应桥接或缺少能力时明确拒绝相关配置，不用 Xwayland 冒充支持。[2026-11-11 验证记录](https://github.com/zybin7890/logi-options-open/actions/runs/43040247340)包含真实 GNOME/KDE Wayland 会话中的应用识别、快捷键释放顺序、Unicode 与连续文本输入、共享界面编辑以及 Ring 键盘焦点测试；测试没有连接物理鼠标。不要同时让 Solaar、logid 和本项目修改同一设备。
 
@@ -61,9 +61,15 @@ Windows 设备验证来自本项目开发过程；不意味着所有 Logitech �
 
 ## Linux
 
-发行包为 Ubuntu 24.04 x86_64 构建，动态依赖系统 Qt6、hidapi 和 C++ 运行库，并非跨发行版通用的静态包。解压后运行 `bin/logi-options-open`；先按 [Linux 说明](linux/README.md) 配置设备访问权限。其他发行版建议从源码构建。
+可通过 `bash linux/packaging/build_deb.sh` 构建 Ubuntu/Debian `amd64` `.deb` 安装包（安装 `/usr/bin/logi-options-open`、`/usr/bin/logi-cli`、`/usr/bin/logi-kde-provider`、udev 规则、systemd 用户服务及桌面入口），也可参考下述源码构建步骤。
 
-依赖：支持 C++26 的编译器、CMake 3.30+（建议 4.1）、Ninja、hidapi-hidraw 开发包；界面需要 Qt6 Widgets。Ubuntu 24.04 示例：
+- **系统托盘与 HUD 通知**：使用 `logi-options-open --tray` 启动到托盘（无系统托盘环境自动降级为正常窗口）；设置页提供“关闭窗口时最小化到系统托盘”与“桌面 HUD 通知”开关（持久化至 `ui-settings.ini`），DPI、SmartShift/逐行模式、配置/主机切换及低电量均通过 `org.freedesktop.Notifications` 发送通知。
+- **原版 Options+ 导入**：设置页点击“导入 Options+”或运行 `logi-cli import-options-plus <settings.db|settings.json>`，可解析指针 DPI、高分辨率传感器、滚轮方向与平滑度、SmartShift 模式/灵敏度及拇指滚轮方向并写入 `mappings.ini`。
+- **Bolt / 蓝牙配对与 Flow 同步**：Easy-Switch 页可查看 Bolt 接收器/主机槽位与本机蓝牙设备并启动桌面蓝牙配对设置（对应 CLI：`logi-cli pairing-status`、`logi-cli bluetooth-pair`、`logi-cli bolt-pair-open`）；Flow 页实现与 Windows 版兼容的 UDP 发现 + HMAC-SHA256 TCP 协议，支持局域网发现与剪贴板同步。
+
+原有 TGZ 发行包为 Ubuntu 24.04 x86_64 构建，动态依赖系统 Qt6、hidapi 和 C++ 运行库，并非跨发行版通用的静态包。解压后运行 `bin/logi-options-open`；先按 [Linux 说明](linux/README.md) 配置设备访问权限。其他发行版建议从源码构建。
+
+依赖：支持 C++26 的编译器、CMake 3.30+（建议 4.1）、Ninja、hidapi-hidraw 开发包；界面需要 Qt6 Widgets 与 DBus（GNOME 46 剪贴板 C 桥接为可选，缺少 `libmutter-14-dev` 时 CMake 自动跳过并保留 JS 扩展）。Ubuntu 24.04/26.04 示例：
 
 ```sh
 sudo apt install clang-19 ninja-build libhidapi-dev libglib2.0-dev libwayland-dev libmutter-14-dev gobject-introspection libgirepository1.0-dev qt6-base-dev qt6-wayland libx11-dev libxtst-dev xvfb xauth openbox

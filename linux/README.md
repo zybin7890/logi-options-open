@@ -7,15 +7,23 @@ CI compilation and offline tests do not establish MX Master 3S hardware support.
 
 ## Build
 
-Dependencies: CMake 3.30+, a C++26-capable compiler (CI uses Clang 19), pkg-config,
-libhidapi-dev, GLib/GIO, libwayland and Qt 6 Widgets/DBus development files. For Ubuntu:
+Dependencies: CMake 3.30+, a C++26-capable compiler (CI uses Clang 19+ / GCC 15+), pkg-config,
+libhidapi-dev, GLib/GIO, libwayland and Qt 6 Widgets/DBus development files. `libmutter-14-dev`
+is optional (auto-detected via pkg-config; when absent, the mutter C helper is skipped while
+JS extension metadata is still installed). For Ubuntu:
 
 ```sh
-sudo apt install clang-19 libhidapi-dev libglib2.0-dev libwayland-dev libmutter-14-dev gobject-introspection libgirepository1.0-dev pkg-config qt6-base-dev qt6-wayland libx11-dev libxtst-dev xvfb xauth openbox
-cmake -S . -B build -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_BUILD_TYPE=Release
+sudo apt install clang-19 libhidapi-dev libglib2.0-dev libwayland-dev pkg-config qt6-base-dev qt6-wayland libx11-dev libxtst-dev
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build -j
-xvfb-run -a sh tests/run-linux-desktop-tests.sh build
+QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 ./build/logi-options-open
+```
+
+To build a Debian `.deb` package (`logi-options-open_<version>_amd64.deb`):
+
+```sh
+bash linux/packaging/build_deb.sh
 ```
 
 Use `-DLOGI_BUILD_GUI=OFF` to omit the settings window. The KDE desktop bridge
@@ -75,10 +83,18 @@ waits for device and desktop configuration to apply; failures preserve the previ
 live configuration or clear readiness if rollback fails. A different path requires restarting the daemon.
 
 Supported commands: `list`, `status`, `status-json`, `hosts`, `hosts-json`, `desktop-status`,
+`pairing-status` (`pairing-json`), `bluetooth-pair`, `bolt-pair-open [secs]`, `bolt-pair-close`,
+`import-options-plus <settings.db|settings.json> [target-mappings.ini]`,
 `agent-status` (alias `agent-json`), `set NAME VALUE`, `switch-host N`,
 `recover-input`, `check-config`, `run`, `reload`, `stop`, `disclaimer`,
 `accept-disclaimer`, `check-disclaimer`, `check-actions FILE`, `play-actions FILE`,
 `preview-ring CONFIG`. `agent-status.native` describes the daemon process;
+
+The GUI also supports `--tray` startup, a close-to-tray toggle, freedesktop DBus HUD
+notifications (`org.freedesktop.Notifications` with tray/`notify-send` fallback) for DPI,
+SmartShift/ratchet, profile/host switch, and low-battery alerts (persisted in `ui-settings.ini`),
+one-click Options+ `settings.db`/JSON import, Bolt/Bluetooth pairing helpers, and Flow LAN
+discovery (`LOGIFLOW1`) + HMAC-SHA256 clipboard sync.
 `ready` and `connected` describe its device state. Setting writes are read back.
 Host switching only sends the request; verify reception on the destination.
 
@@ -155,9 +171,11 @@ Clipboard data-read acknowledgements order consecutive text actions. They do not
 prove the intended application inserted the text: clipboard managers can also
 read a selection. Target Ctrl+V support and actual receiver behavior matter.
 
-Flow, vendor
-pairing/firmware updates and the full official Smart Actions template/plugin
-catalog are not implemented. Left/right physical buttons and the main wheel
+Firmware updates and the full official Smart Actions template/plugin
+catalog are not implemented. Flow LAN discovery and clipboard sync are verified via
+`127.0.0.1` loopback tests, and Bolt/Bluetooth pairing helpers are verified via unit tests
+and CLI/UI checks; multi-machine Flow and zero-to-paired physical hardware flows remain
+unverified without physical hardware. Left/right physical buttons and the main wheel
 are not grabbed or diverted by the mapping daemon.
 
 ## Validation boundary
