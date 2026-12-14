@@ -1,5 +1,7 @@
 # Logi Options Open
 
+[下载 LogiNative 0.2.1 · Windows x64 原生版](https://github.com/zybin7890/logi-options-open/releases/download/windows-native-v0.2.1/LogiNative-0.2.1-Windows-x64.zip) · [版本和升级说明](windows-native/README.md)
+
 > **声明：本项目为独立第三方实验性开源软件，不是 Logitech / 罗技官方软件，尚不成熟，目前仅提供 MX Master 3S（Master 系列）基础功能；无账号、广告、营销与遥测，不提供任何担保。**
 
 最新 Windows 纯 Win32 / C++26 候选见 [windows-native](windows-native/README.md)（139 项离线与环回单测通过，仓库开源协议已切换为 `AGPL-3.0-or-later`），包含独立构建入口、连续媒体手势、Flow 跨屏发现与剪贴板、Bolt/蓝牙配对、OSD 通知、`.lp5`/`.lp4` 动作环备份、系统托盘（`--tray`）、原版 `settings.db` 一键导入及中英双语界面。Linux 保留共享 Qt 原生界面与 GNOME/KDE Wayland 桥接。

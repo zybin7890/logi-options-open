@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 4.1)
-project(LogiNative LANGUAGES CXX RC)
+project(LogiNative VERSION 0.2.1 LANGUAGES CXX RC)
 
 if(NOT WIN32)
     message(FATAL_ERROR "This candidate targets Windows only")
@@ -20,7 +20,11 @@ add_executable(logi-native WIN32 native.cpp smart_native.cpp main.cpp assets.rc)
 target_sources(logi-native PRIVATE config_sync_transport.cpp config_sync_engine.cpp config_sync_webdav.cpp
     config_sync_drive.cpp config_sync_onedrive.cpp)
 target_link_libraries(logi-native PRIVATE winhttp runtimeobject taskschd)
-target_compile_definitions(logi-native PRIVATE NTDDI_VERSION=0x0A000003)
+target_compile_definitions(logi-native PRIVATE NTDDI_VERSION=0x0A000003
+    "$<$<COMPILE_LANGUAGE:CXX>:LOGI_VERSION=\"${PROJECT_VERSION}\">"
+    LOGI_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    LOGI_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    LOGI_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 target_include_directories(logi-native PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/..>")
 target_link_libraries(logi-native PRIVATE logi-core ole32 dwmapi shlwapi)
 

@@ -1,4 +1,8 @@
-# Windows 原生候选（Win32 / C++26）
+# LogiNative 0.2.1（Windows x64 / Win32 / C++26）
+
+本版包含 MX Master 3S 的主滚轮路由修复。选择仅浏览器平滑滚动时，切换到其他应用后恢复硬件滚动。公开构建保留首次使用确认，内嵌仓库生成的示意图标。
+
+升级前先退出旧版托盘程序，备份原目录。把新包解压到单独的文件夹，保留自己的 `mappings.ini`、`mappings.dpi`、`mappings.settings` 和 `ui.settings`。包内的 `mappings.ini` 是默认示例。可在文件属性中查看版本，或执行 `logi-native.exe --version`。
 
 当前开发优先 Windows。此目录保留旧版 Win32 界面及最新后台候选，独立于根目录的 Qt 界面构建；Linux 本轮没有改动。
 

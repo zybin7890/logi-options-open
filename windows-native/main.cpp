@@ -262,6 +262,10 @@ void attach_parent_console_if_needed() {
 int run_cli_main(int argc, wchar_t** argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     const std::wstring_view command = argc > 1 ? argv[1] : L"help";
+    if (command == L"--version" && argc == 2) {
+        std::puts("LogiNative " LOGI_VERSION " (Windows x64)");
+        return 0;
+    }
     if(command==L"log-level") {
         if(argc==2){std::wprintf(L"%ls\n",ui_settings::level_names[static_cast<unsigned>(ui_settings::log_level_now())]);return 0;}
         for(unsigned i=0;argc==3 && i<std::size(ui_settings::level_names);++i)
@@ -477,6 +481,7 @@ int run_cli_main(int argc, wchar_t** argv) {
         return 0;
     }
     std::puts("LogiNative | Windows x64\n"
+              "  --version                   Show the Windows native version\n"
               "  disclaimer                  Show the first-use notice\n"
               "  check-disclaimer            Check whether the notice has been acknowledged\n"
               "  accept-disclaimer           Acknowledge the notice before changing input\n"

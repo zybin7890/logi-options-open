@@ -5,3 +5,30 @@
 105 RCDATA "assets/chrome.png"
 106 RCDATA "assets/wps.png"
 201 ICON "assets/loginative.ico"
+
+#define STRINGIFY_VERSION_(v) #v
+#define STRINGIFY_VERSION(v) STRINGIFY_VERSION_(v)
+#define LOGI_VERSION STRINGIFY_VERSION(LOGI_VERSION_MAJOR.LOGI_VERSION_MINOR.LOGI_VERSION_PATCH)
+
+1 VERSIONINFO
+ FILEVERSION LOGI_VERSION_MAJOR,LOGI_VERSION_MINOR,LOGI_VERSION_PATCH,0
+ PRODUCTVERSION LOGI_VERSION_MAJOR,LOGI_VERSION_MINOR,LOGI_VERSION_PATCH,0
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "LogiNative for Windows"
+            VALUE "FileVersion", LOGI_VERSION
+            VALUE "OriginalFilename", "logi-native.exe"
+            VALUE "ProductName", "Logi Options Open"
+            VALUE "ProductVersion", LOGI_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
