@@ -54,6 +54,7 @@
 #include <QTime>
 #ifdef Q_OS_LINUX
 #include "linux_panel.hpp"
+#include "../linux/autostart_linux.hpp"
 #include <QAction>
 #include <QCloseEvent>
 #include <QMenu>
@@ -269,6 +270,7 @@ public:
 
     bool hudNotificationsEnabled() const { return prefs_.hud_notifications; }
     bool closeToTrayEnabled() const { return prefs_.close_to_tray; }
+    QString logLevel() const { return QString::fromStdString(prefs_.log_level); }
     void setHudNotificationsEnabled(bool on) {
         prefs_.hud_notifications = on;
         if (hudNotifyToggle_) {
@@ -284,6 +286,17 @@ public:
             closeToTrayToggle_->setChecked(on);
         }
         if (on) enableTray(false);
+        saveLinuxPrefs();
+    }
+    void setLogLevelPreference(const QString& level) {
+        const auto s = level.toStdString();
+        if (!loo_linux::is_valid_log_level(s)) return;
+        prefs_.log_level = s;
+        if (logLevelCombo_) {
+            const QSignalBlocker block(logLevelCombo_);
+            const int idx = logLevelCombo_->findData(level);
+            if (idx >= 0) logLevelCombo_->setCurrentIndex(idx);
+        }
         saveLinuxPrefs();
     }
 
@@ -388,17 +401,34 @@ public:
         tabs->addTab(informationPage(QStringLiteral("Easy-Switch"),QStringLiteral("按下鼠标底部的 Easy-Switch 按钮，在已配对的电脑之间切换。")),QStringLiteral("Easy-Switch"));
         tabs->addTab(informationPage(QStringLiteral("Flow"),QStringLiteral("当前版本尚未实现跨电脑跟随和剪贴板。")),QStringLiteral("Flow"));
 #endif
-        auto* settings=new QWidget;auto* settingsLayout=new QVBoxLayout(settings);settingsLayout->setContentsMargins(60,40,60,40);
-        settingsLayout->addWidget(new QLabel(QStringLiteral("设置")));settingsLayout->addWidget(device_);
-        settingsLayout->addWidget(new QLabel(QStringLiteral("独立第三方实验软件 · 无需安装原版 Options+")));
-        agent_ = new QLabel(QStringLiteral("后台状态未读取"), settings);settingsLayout->addWidget(agent_);
-        auto* controls=new QHBoxLayout;start_=new QPushButton(QStringLiteral("启动后台"));stop_=new QPushButton(QStringLiteral("停止后台"));
-        controls->addWidget(start_);controls->addWidget(stop_);controls->addStretch();settingsLayout->addLayout(controls);
+        auto* settings = new QWidget;
+        auto* settingsLayout = new QVBoxLayout(settings);
+        settingsLayout->setContentsMargins(60, 28, 60, 28);
+        settingsLayout->setSpacing(12);
+        auto* settingsScroll = new QScrollArea(settings);
+        settingsScroll->setWidgetResizable(true);
+        settingsScroll->setFrameShape(QFrame::NoFrame);
+        auto* settingsBody = new QWidget;
+        auto* bodyLayout = new QVBoxLayout(settingsBody);
+        bodyLayout->setContentsMargins(0, 0, 12, 0);
+        bodyLayout->setSpacing(10);
+        bodyLayout->addWidget(new QLabel(QStringLiteral("设置"), settingsBody));
+        bodyLayout->addWidget(device_);
+        bodyLayout->addWidget(new QLabel(QStringLiteral("独立第三方实验软件 · 无需安装原版 Options+"), settingsBody));
+        agent_ = new QLabel(QStringLiteral("后台状态未读取"), settingsBody);
+        bodyLayout->addWidget(agent_);
+        auto* controls = new QHBoxLayout;
+        start_ = new QPushButton(QStringLiteral("启动后台"), settingsBody);
+        stop_ = new QPushButton(QStringLiteral("停止后台"), settingsBody);
+        controls->addWidget(start_);
+        controls->addWidget(stop_);
+        controls->addStretch();
+        bodyLayout->addLayout(controls);
 #ifdef Q_OS_LINUX
-        closeToTrayToggle_ = new Toggle(QStringLiteral("关闭窗口时最小化到系统托盘"), settings);
+        closeToTrayToggle_ = new Toggle(QStringLiteral("关闭窗口时最小化到系统托盘"), settingsBody);
         closeToTrayToggle_->setObjectName(QStringLiteral("closeToTrayToggle"));
         closeToTrayToggle_->setChecked(prefs_.close_to_tray);
-        settingsLayout->addWidget(closeToTrayToggle_);
+        bodyLayout->addWidget(closeToTrayToggle_);
         connect(closeToTrayToggle_, &QCheckBox::toggled, this, [this](bool checked) {
             prefs_.close_to_tray = checked;
             if (checked && !enableTray(false)) {
@@ -406,20 +436,86 @@ public:
             }
             saveLinuxPrefs();
         });
-        hudNotifyToggle_ = new Toggle(QStringLiteral("桌面 HUD 通知（DPI / 滚轮 / 切换 / 低电量）"), settings);
+        hudNotifyToggle_ = new Toggle(QStringLiteral("桌面 HUD 通知（DPI / 滚轮 / 切换 / 低电量）"), settingsBody);
         hudNotifyToggle_->setObjectName(QStringLiteral("hudNotifyToggle"));
         hudNotifyToggle_->setChecked(prefs_.hud_notifications);
-        settingsLayout->addWidget(hudNotifyToggle_);
+        bodyLayout->addWidget(hudNotifyToggle_);
         connect(hudNotifyToggle_, &QCheckBox::toggled, this, [this](bool checked) {
             prefs_.hud_notifications = checked;
             saveLinuxPrefs();
         });
+        autostartToggle_ = new Toggle(QStringLiteral("开机自动启动并最小化到系统托盘"), settingsBody);
+        autostartToggle_->setObjectName(QStringLiteral("autostartToggle"));
+        if (runtime_) {
+            try {
+                autostartToggle_->setChecked(loo_linux::autostart::is_enabled());
+            } catch (...) {}
+        }
+        bodyLayout->addWidget(autostartToggle_);
+        connect(autostartToggle_, &QCheckBox::toggled, this, [this](bool checked) {
+            if (!runtime_) return;
+            try {
+                if (!loo_linux::autostart::set_enabled(checked)) {
+                    throw std::runtime_error("Cannot update autostart entry");
+                }
+                message(checked ? QStringLiteral("已开启开机自动启动（托盘模式）。")
+                                : QStringLiteral("已关闭开机自动启动。"));
+            } catch (const std::exception& e) {
+                const QSignalBlocker block(autostartToggle_);
+                autostartToggle_->setChecked(!checked);
+                message(QString::fromUtf8(e.what()), true);
+            }
+        });
+        auto* logRow = new QHBoxLayout;
+        logRow->addWidget(new QLabel(QStringLiteral("后台日志级别"), settingsBody));
+        logLevelCombo_ = new QComboBox(settingsBody);
+        logLevelCombo_->setObjectName(QStringLiteral("logLevelCombo"));
+        logLevelCombo_->addItem(QStringLiteral("关闭 (off)"), QStringLiteral("off"));
+        logLevelCombo_->addItem(QStringLiteral("错误 (error)"), QStringLiteral("error"));
+        logLevelCombo_->addItem(QStringLiteral("信息 (info)"), QStringLiteral("info"));
+        logLevelCombo_->addItem(QStringLiteral("调试 (debug)"), QStringLiteral("debug"));
+        {
+            const int idx = logLevelCombo_->findData(QString::fromStdString(prefs_.log_level));
+            logLevelCombo_->setCurrentIndex(idx >= 0 ? idx : 2);
+        }
+        logRow->addWidget(logLevelCombo_);
+        logRow->addStretch();
+        bodyLayout->addLayout(logRow);
+        connect(logLevelCombo_, &QComboBox::currentIndexChanged, this, [this] {
+            const auto lvl = logLevelCombo_->currentData().toString();
+            setLogLevelPreference(lvl);
+            if (!runtime_) return;
+            submit({QStringLiteral("log-level"), {QStringLiteral("log-level"), lvl},
+                [this, lvl](bool ok, const QString&, const QString& err) {
+                    message(ok ? QStringLiteral("后台日志级别已设为 %1。").arg(lvl) : err, !ok);
+                }});
+        });
+        cloudSyncGroup_ = new loo_ui::linux_panel::CloudSyncGroup(
+            config_.toStdString(),
+            runtime_,
+            [this] { return currentCloudSnapshot(); },
+            [this] { return active_ || !tasks_.empty() || saveTimer_.isActive(); },
+            [this](const loo_linux::config_sync::Options& opts,
+                   const loo_linux::config_sync::SyncResult& res,
+                   std::span<const unsigned char> localBefore,
+                   std::function<void(bool, const QString&)> done) {
+                applyCloudDownload(opts, res, localBefore, std::move(done));
+            },
+            settingsBody);
+        bodyLayout->addWidget(cloudSyncGroup_);
 #endif
-        auto* advanced=new QPushButton(QStringLiteral("高级配置"));settingsLayout->addWidget(advanced);settingsLayout->addStretch();
-        auto* transfers=new QHBoxLayout;
-        auto* exportConfig=new QPushButton(QStringLiteral("导出配置"));exportConfig->setObjectName("exportConfiguration");
-        auto* importConfig=new QPushButton(QStringLiteral("导入配置"));importConfig->setObjectName("importConfiguration");
-        transfers->addWidget(exportConfig);transfers->addWidget(importConfig);
+        bodyLayout->addStretch();
+        settingsScroll->setWidget(settingsBody);
+        settingsLayout->addWidget(settingsScroll, 1);
+        auto* advanced = new QPushButton(QStringLiteral("高级配置"), settings);
+        settingsLayout->addWidget(advanced);
+        auto* transfers = new QHBoxLayout;
+        auto* exportConfig = new QPushButton(QStringLiteral("导出配置"), settings);
+        exportConfig->setObjectName("exportConfiguration");
+        auto* importConfig = new QPushButton(QStringLiteral("导入配置"), settings);
+        importConfig->setObjectName("importConfiguration");
+        transfers->addWidget(exportConfig);
+        transfers->addWidget(importConfig);
 #ifdef Q_OS_LINUX
         auto* importOptionsPlus = new QPushButton(QStringLiteral("导入 Options+"), settings);
         importOptionsPlus->setObjectName(QStringLiteral("importOptionsPlus"));
@@ -431,7 +527,8 @@ public:
             if (!source.isEmpty()) importOptionsPlusFile(source);
         });
 #endif
-        transfers->addStretch();settingsLayout->addLayout(transfers);
+        transfers->addStretch();
+        settingsLayout->addLayout(transfers);
         connect(exportConfig,&QPushButton::clicked,this,[this]{
             const auto path=QFileDialog::getSaveFileName(this,QStringLiteral("导出配置"),QStringLiteral("LogiOptionsOpen-backup.ini"),QStringLiteral("配置备份 (*.ini)"));
             if(!path.isEmpty())exportConfiguration(path);
@@ -1424,10 +1521,125 @@ private:
                 }});
     }
 
+    std::vector<unsigned char> currentCloudSnapshot() const {
+        const auto bytes = readFile(config_).toUtf8();
+        auto backup = loo_backup::decode(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+        for (unsigned i = 0; i < loo_backup::names.size(); ++i) {
+            const auto key = QString::fromLatin1(loo_backup::names[i].data(),
+                                                 static_cast<qsizetype>(loo_backup::names[i].size()));
+            if (confirmedSettings_.value(key).isDouble()) {
+                backup.settings[i] = static_cast<unsigned>(confirmedSettings_.value(key).toInt());
+            }
+        }
+        const auto encoded = loo_backup::encode(backup);
+        return {encoded.begin(), encoded.end()};
+    }
+
+    void applyCloudDownload(const loo_linux::config_sync::Options& opts,
+                            const loo_linux::config_sync::SyncResult& res,
+                            std::span<const unsigned char> localBefore,
+                            std::function<void(bool, const QString&)> done) {
+        try {
+            const auto pkgView = std::string_view(
+                reinterpret_cast<const char*>(res.package.data()), res.package.size());
+            auto backup = std::make_shared<loo_backup::Configuration>(loo_backup::decode(pkgView));
+            const bool hasSettings = std::any_of(backup->settings.begin(), backup->settings.end(),
+                                                 [](const auto& v) { return v.has_value(); });
+            if (hasSettings && backendRunning_ && confirmedSettings_.value(QStringLiteral("dpi")).isDouble() &&
+                backup->settings[0] && !dpiChoices_.isEmpty() && !dpiChoices_.contains(*backup->settings[0])) {
+                done(false, QStringLiteral("云端 DPI (%1) 当前鼠标不支持，未应用。").arg(*backup->settings[0]));
+                return;
+            }
+            auto candidate = std::make_shared<QTemporaryFile>(
+                QFileInfo(config_).absolutePath() + QStringLiteral("/.cloud-XXXXXX.ini"));
+            if (!candidate->open() ||
+                candidate->write(backup->mappings.data(), static_cast<qint64>(backup->mappings.size())) !=
+                    static_cast<qint64>(backup->mappings.size()) ||
+                !candidate->flush()) {
+                done(false, QStringLiteral("无法写入临时云端配置文件。"));
+                return;
+            }
+            const auto tempPath = candidate->fileName();
+            candidate->close();
+            const auto previous = readFile(config_);
+            const auto revision = revision_;
+            const std::vector<unsigned char> beforeVec(localBefore.begin(), localBefore.end());
+
+            submit({QStringLiteral("cloud-validate"), {QStringLiteral("check-config"), tempPath},
+                [this, opts, res, backup, candidate, previous, revision, beforeVec, hasSettings, done = std::move(done)]
+                (bool ok, const QString&, const QString& err) mutable {
+                    if (!ok) {
+                        done(false, QStringLiteral("云端配置校验失败，未修改本地配置：") + err);
+                        return;
+                    }
+                    if (revision != revision_ || readFile(config_) != previous) {
+                        done(false, QStringLiteral("同步期间本地配置已变更，已取消应用云端下载。"));
+                        return;
+                    }
+                    const bool liveApply = hasSettings && backendRunning_ &&
+                        confirmedSettings_.value(QStringLiteral("dpi")).isDouble();
+                    try {
+                        loo_linux::config_sync::apply_downloaded_mappings(
+                            config_.toStdString(), res.package, beforeVec, !liveApply);
+                    } catch (const std::exception& e) {
+                        done(false, QString::fromUtf8(e.what()));
+                        return;
+                    }
+                    ++revision_;
+                    draft_ = readFile(config_);
+                    {
+                        QSignalBlocker block(profile_);
+                        profile_->clear();
+                        profile_->addItem(QStringLiteral("全局设置"), QStringLiteral("global"));
+                    }
+                    setEditors(draft_);
+                    rebuildProfiles();
+
+                    if (!backendRunning_) {
+                        try {
+                            loo_linux::config_sync::acknowledge_download(
+                                config_.toStdString(), opts, res, currentCloudSnapshot());
+                            done(true, hasSettings
+                                ? QStringLiteral("云端配置已保存；连接鼠标并启动后台后将应用设备参数。")
+                                : QStringLiteral("远端配置已在本机生效。"));
+                        } catch (const std::exception& e) {
+                            done(false, QString::fromUtf8(e.what()));
+                        }
+                        return;
+                    }
+
+                    submit({QStringLiteral("cloud-reload"), {QStringLiteral("reload"), config_},
+                        [this, opts, res, backup, liveApply, done = std::move(done)]
+                        (bool okay, const QString& out, const QString& failure) mutable {
+                            const auto outcome = loo_ui::platform::reloadResult(
+                                okay, QJsonDocument::fromJson(out.toUtf8()).object());
+                            if (outcome != loo_ui::platform::ReloadResult::Applied) {
+                                done(false, QStringLiteral("配置已保存，但后台未确认应用（已保留 sync-backups）：") + failure);
+                                return;
+                            }
+                            if (liveApply) {
+                                applyImportedSettings(backup, 0, {});
+                            }
+                            try {
+                                loo_linux::config_sync::acknowledge_download(
+                                    config_.toStdString(), opts, res, currentCloudSnapshot());
+                                done(true, QStringLiteral("远端配置已在本机生效。"));
+                            } catch (const std::exception& e) {
+                                done(false, QString::fromUtf8(e.what()));
+                            }
+                        }});
+                }});
+        } catch (const std::exception& e) {
+            done(false, QString::fromUtf8(e.what()));
+        }
+    }
+
     loo_linux::UiPrefs prefs_;
     QSystemTrayIcon* tray_{};
     QAction *trayStatusAction_{}, *trayReloadAction_{}, *trayStartAction_{}, *trayStopAction_{};
-    Toggle *closeToTrayToggle_{}, *hudNotifyToggle_{};
+    Toggle *closeToTrayToggle_{}, *hudNotifyToggle_{}, *autostartToggle_{};
+    QComboBox* logLevelCombo_{};
+    loo_ui::linux_panel::CloudSyncGroup* cloudSyncGroup_{};
     loo_ui::linux_panel::PairingPage* pairingPage_{};
     loo_ui::linux_panel::FlowPage* flowPage_{};
     QString lastDeviceSummary_{QStringLiteral("设备未连接")};
@@ -1455,7 +1667,9 @@ int selfTest() {
     window.enableTray(false); // Must degrade gracefully under offscreen/headless mode.
     window.setCloseToTrayEnabled(true);
     window.setHudNotificationsEnabled(false);
-    if (!window.closeToTrayEnabled() || window.hudNotificationsEnabled()) return 6;
+    window.setLogLevelPreference(QStringLiteral("debug"));
+    if (!window.closeToTrayEnabled() || window.hudNotificationsEnabled() ||
+        window.logLevel() != QStringLiteral("debug")) return 6;
 #endif
     if (QFileInfo::exists(path)) return 5; // No config, acceptance marker, CLI, or HID access in this test.
     return 0;
@@ -1537,7 +1751,13 @@ int interactionTests() {
 #ifdef Q_OS_LINUX
     if (!window.findChild<QPushButton*>(QStringLiteral("importOptionsPlus"))->isVisible() ||
         !window.findChild<QCheckBox*>(QStringLiteral("closeToTrayToggle"))->isVisible() ||
-        !window.findChild<QCheckBox*>(QStringLiteral("hudNotifyToggle"))->isVisible()) return 63;
+        !window.findChild<QCheckBox*>(QStringLiteral("hudNotifyToggle"))->isVisible() ||
+        !window.findChild<QCheckBox*>(QStringLiteral("autostartToggle")) ||
+        !window.findChild<QComboBox*>(QStringLiteral("logLevelCombo")) ||
+        !window.findChild<QGroupBox*>(QStringLiteral("cloudSyncGroup")) ||
+        !window.findChild<QComboBox*>(QStringLiteral("cloudProvider")) ||
+        !window.findChild<QPushButton*>(QStringLiteral("cloudSyncNow")) ||
+        !window.findChild<QPushButton*>(QStringLiteral("cloudSaveOptions"))) return 63;
 #endif
     const auto backupPath=directory.filePath(QStringLiteral("backup.ini"));
     if(!window.exportConfiguration(backupPath))return 51;

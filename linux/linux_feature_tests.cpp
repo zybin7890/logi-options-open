@@ -1,8 +1,10 @@
+#include "autostart_linux.hpp"
 #include "pairing_linux.hpp"
 #include "ui_prefs.hpp"
 
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -38,6 +40,7 @@ int main() {
         prefs.flow_peer_port = 59913;
         prefs.flow_peer_edge = "left";
         prefs.flow_peer_slot = 3;
+        prefs.log_level = "debug";
 
         const auto prefs_path = loo_linux::ui_prefs_path_for(temp / "mappings.ini");
         require(loo_linux::save_ui_prefs(prefs_path, prefs), "Failed to save ui-settings.ini");
@@ -46,8 +49,28 @@ int main() {
                     !loaded.flow_share_clipboard && loaded.flow_pin == "PIN-9988" &&
                     loaded.flow_port == 59911 && loaded.flow_udp_port == 59912 &&
                     loaded.flow_peer_host == "192.168.1.50" && loaded.flow_peer_port == 59913 &&
-                    loaded.flow_peer_edge == "left" && loaded.flow_peer_slot == 3,
+                    loaded.flow_peer_edge == "left" && loaded.flow_peer_slot == 3 &&
+                    loaded.log_level == "debug",
                 "UI preferences INI round-trip mismatch");
+
+        // 1b. Autostart .desktop lifecycle in isolated XDG_CONFIG_HOME.
+        const auto fake_cfg = temp / "xdg-cfg";
+        require(!loo_linux::autostart::is_enabled(fake_cfg), "Fresh autostart must default to disabled");
+        require(loo_linux::autostart::set_enabled(true, fake_cfg, "/usr/bin/logi-options-open"),
+                "Failed to enable autostart");
+        require(loo_linux::autostart::is_enabled(fake_cfg), "Autostart entry not detected after enable");
+        {
+            std::ifstream desktop_in(loo_linux::autostart::desktop_entry_path(fake_cfg));
+            std::string body((std::istreambuf_iterator<char>(desktop_in)), {});
+            require(body.find("Exec=/usr/bin/logi-options-open --tray") != std::string::npos,
+                    "Autostart Exec line missing --tray");
+        }
+        require(loo_linux::autostart::set_enabled(false, fake_cfg), "Failed to disable autostart");
+        require(!loo_linux::autostart::is_enabled(fake_cfg), "Autostart entry still enabled after disable");
+
+        // 1c. Invalid log level falls back to info.
+        const auto bad_prefs = loo_linux::parse_ui_prefs("log_level=verbose\n");
+        require(bad_prefs.log_level == "info", "Invalid log_level should fall back to info");
 
         // 2. HID++ 0x0003 parsers.
         const std::array<logi::Byte, 5> serial_pkt{0x02, 0x12, 0xAB, 0xCD, 0xEF};

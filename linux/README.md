@@ -84,17 +84,22 @@ live configuration or clear readiness if rollback fails. A different path requir
 
 Supported commands: `list`, `status`, `status-json`, `hosts`, `hosts-json`, `desktop-status`,
 `pairing-status` (`pairing-json`), `bluetooth-pair`, `bolt-pair-open [secs]`, `bolt-pair-close`,
+`autostart [status|on|off]`, `log-level [off|error|info|debug]`,
+`cloud-sync <status|configure|sync|drive-auth|drive-disconnect>`,
 `import-options-plus <settings.db|settings.json> [target-mappings.ini]`,
 `agent-status` (alias `agent-json`), `set NAME VALUE`, `switch-host N`,
 `recover-input`, `check-config`, `run`, `reload`, `stop`, `disclaimer`,
 `accept-disclaimer`, `check-disclaimer`, `check-actions FILE`, `play-actions FILE`,
 `preview-ring CONFIG`. `agent-status.native` describes the daemon process;
 
-The GUI also supports `--tray` startup, a close-to-tray toggle, freedesktop DBus HUD
-notifications (`org.freedesktop.Notifications` with tray/`notify-send` fallback) for DPI,
-SmartShift/ratchet, profile/host switch, and low-battery alerts (persisted in `ui-settings.ini`),
-one-click Options+ `settings.db`/JSON import, Bolt/Bluetooth pairing helpers, and Flow LAN
-discovery (`LOGIFLOW1`) + HMAC-SHA256 clipboard sync.
+The GUI also supports `--tray` startup, a close-to-tray toggle, an `~/.config/autostart/logi-options-open.desktop`
+autostart toggle (default off), adjustable daemon log level (`off|error|info|debug`),
+cross-platform `settings.logi` cloud config sync (local OneDrive/Google Drive synced folders,
+WebDAV HTTPS with ETag conditional writes and 3-way baseline conflict detection, and Google Drive
+OAuth `appDataFolder`), freedesktop DBus HUD notifications (`org.freedesktop.Notifications` with
+tray/`notify-send` fallback) for DPI, SmartShift/ratchet, profile/host switch, and low-battery alerts
+(persisted in `ui-settings.ini`), one-click Options+ `settings.db`/JSON import, Bolt/Bluetooth pairing
+helpers, and Flow LAN discovery (`LOGIFLOW1`) + HMAC-SHA256 clipboard sync.
 `ready` and `connected` describe its device state. Setting writes are read back.
 Host switching only sends the request; verify reception on the destination.
 

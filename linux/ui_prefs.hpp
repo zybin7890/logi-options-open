@@ -22,7 +22,32 @@ struct UiPrefs {
     unsigned flow_peer_port{59835};
     std::string flow_peer_edge{"right"};
     unsigned flow_peer_slot{2};
+    std::string log_level{"info"};
 };
+
+enum class LogLevel : unsigned { off = 0, error = 1, info = 2, debug = 3 };
+
+inline LogLevel parse_log_level(std::string_view v) {
+    if (v == "off") return LogLevel::off;
+    if (v == "error") return LogLevel::error;
+    if (v == "info") return LogLevel::info;
+    if (v == "debug") return LogLevel::debug;
+    return LogLevel::info;
+}
+
+inline bool is_valid_log_level(std::string_view v) {
+    return v == "off" || v == "error" || v == "info" || v == "debug";
+}
+
+inline std::string_view log_level_name(LogLevel level) {
+    switch (level) {
+    case LogLevel::off: return "off";
+    case LogLevel::error: return "error";
+    case LogLevel::info: return "info";
+    case LogLevel::debug: return "debug";
+    }
+    return "info";
+}
 
 inline std::filesystem::path ui_prefs_path_for(const std::filesystem::path& mappings_path) {
     if (mappings_path.empty()) return {};
@@ -79,6 +104,7 @@ inline UiPrefs parse_ui_prefs(std::string_view content) {
                 prefs.flow_peer_edge = std::string(val);
         }
         else if (key == "flow_peer_slot") prefs.flow_peer_slot = detail::parse_uint_pref(val, prefs.flow_peer_slot, 1, 3);
+        else if (key == "log_level" && is_valid_log_level(val)) prefs.log_level = std::string(val);
     }
     return prefs;
 }
@@ -99,6 +125,7 @@ inline std::string serialize_ui_prefs(const UiPrefs& prefs) {
     out += "flow_peer_port=" + std::to_string(prefs.flow_peer_port) + "\n";
     out += "flow_peer_edge=" + prefs.flow_peer_edge + "\n";
     out += "flow_peer_slot=" + std::to_string(prefs.flow_peer_slot) + "\n";
+    out += "log_level=" + std::string(is_valid_log_level(prefs.log_level) ? prefs.log_level : "info") + "\n";
     return out;
 }
 

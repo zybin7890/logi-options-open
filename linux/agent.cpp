@@ -2,6 +2,7 @@
 #include "hid_diversion.hpp"
 #include "desktop.hpp"
 #include "mouse.hpp"
+#include "ui_prefs.hpp"
 #include <linux/uinput.h>
 #include <sys/file.h>
 #include <sys/prctl.h>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <cerrno>
 #include <chrono>
+#include <cstdarg>
 #include <deque>
 #include <sstream>
 #include <set>
@@ -28,6 +30,16 @@ namespace {
 using namespace logi;
 using Clock=std::chrono::steady_clock;
 std::atomic_bool stopped{};
+std::atomic<LogLevel> current_log_level{LogLevel::info};
+void log_agent(LogLevel level,const char* fmt,...) noexcept{
+    if(current_log_level.load(std::memory_order_relaxed)<level)return;
+    const auto name=log_level_name(level);
+    std::fprintf(stderr,"[logi-agent:%.*s] ",static_cast<int>(name.size()),name.data());
+    va_list args;
+    va_start(args,fmt);
+    std::vfprintf(stderr,fmt,args);
+    va_end(args);
+}
 void signal_stop(int){stopped.store(true,std::memory_order_relaxed);}
 std::string json(std::string_view value){
     std::string out="\"";constexpr char hex[]="0123456789abcdef";
@@ -403,6 +415,10 @@ int preview_ring(const std::filesystem::path& file,const std::string& folder){
 }
 int run_with(const std::filesystem::path& config_file,DeviceBackend& device,InputSink& input,RuntimeHooks& hooks){
     if(supervision && supervision->cleanup_only)return restore_crashed_owner(device);
+    {
+        const auto prefs=load_ui_prefs(ui_prefs_path_for(config_file));
+        current_log_level.store(parse_log_level(prefs.log_level),std::memory_order_relaxed);
+    }
     auto config=load(config_file);hooks.validate(config);
     std::optional<Server> standalone;
     if(!supervision){standalone.emplace();stopped=false;signal(SIGTERM,signal_stop);signal(SIGINT,signal_stop);}
@@ -447,8 +463,20 @@ int run_with(const std::filesystem::path& config_file,DeviceBackend& device,Inpu
                     if(command=="agent-status"||command=="agent-json"){
                         response="{\"native\":true,\"options_plus\":false,\"ready\":"+std::string(ready?"true":"false")+",\"connected\":"+(connected?"true":"false")+
                             ",\"pid\":"+std::to_string(getpid())+",\"supervisor_pid\":"+std::to_string(supervision?supervision->parent:0)+
-                            ",\"state\":"+json(ready?"ready":"reconnecting")+",\"config_revision\":"+std::to_string(revision)+",\"pending_actions\":"+std::to_string(pending.size())+
+                            ",\"state\":"+json(ready?"ready":"reconnecting")+",\"log_level\":"+json(log_level_name(current_log_level.load(std::memory_order_relaxed)))+
+                            ",\"config_revision\":"+std::to_string(revision)+",\"pending_actions\":"+std::to_string(pending.size())+
                             ",\"last_completed_action\":"+std::to_string(last_completed)+",\"last_action_error\":"+json(last_action_error)+",\"last_error\":"+json(last_error)+'}';
+                    }else if(command=="log-level"){
+                        response="{\"log_level\":"+json(log_level_name(current_log_level.load(std::memory_order_relaxed)))+'}';
+                    }else if(command.starts_with("set-log-level ")){
+                        const auto level_str=command.substr(14);
+                        if(!is_valid_log_level(level_str))throw std::runtime_error("Log level must be off, error, info, or debug");
+                        current_log_level.store(parse_log_level(level_str),std::memory_order_relaxed);
+                        auto prefs=load_ui_prefs(ui_prefs_path_for(config_file));
+                        prefs.log_level=std::string(level_str);
+                        save_ui_prefs(ui_prefs_path_for(config_file),prefs);
+                        log_agent(LogLevel::info,"Log level updated to %s\n",std::string(level_str).c_str());
+                        response="{\"log_level\":"+json(level_str)+'}';
                     }else if(command.starts_with("reload ")){
                         const std::filesystem::path path(command.substr(7));
                         if(std::filesystem::weakly_canonical(path)!=std::filesystem::weakly_canonical(config_file))throw std::runtime_error("Reload must use the running configuration path");
@@ -478,7 +506,11 @@ int run_with(const std::filesystem::path& config_file,DeviceBackend& device,Inpu
                         else if(reconfigure){try{device.configure(config);}catch(const std::exception& e){lose(e.what());throw;}}
                     }
                     respond(request->peer.value,true,response);
-                }catch(const std::exception& error){respond(request->peer.value,false,error.what());}
+                    log_agent(LogLevel::debug,"Handled IPC command: %s\n",command.c_str());
+                }catch(const std::exception& error){
+                    log_agent(LogLevel::error,"IPC command '%s' failed: %s\n",command.c_str(),error.what());
+                    respond(request->peer.value,false,error.what());
+                }
             }
             if(quit||stopped.load(std::memory_order_relaxed))break;
             if(!connected&&Clock::now()>=retry){
@@ -486,10 +518,10 @@ int run_with(const std::filesystem::path& config_file,DeviceBackend& device,Inpu
                     if(device.connect(stopped)){
                         connected=true;
                         if(supervision && !reported_device){supervision->notify('D');reported_device=true;}
-                        try{device.configure(config);ready=true;last_error.clear();}
+                        try{device.configure(config);ready=true;last_error.clear();log_agent(LogLevel::info,"HID++ device connected and configured\n");}
                         catch(...){try{device.restore();}catch(...){}throw;}
                     }else last_error="Waiting for an accessible HID++ mouse";
-                }catch(const std::exception& error){last_error=error.what();ready=false;connected=false;device.disconnect();}
+                }catch(const std::exception& error){last_error=error.what();ready=false;connected=false;device.disconnect();log_agent(LogLevel::error,"Device connection failed: %s\n",error.what());}
                 retry=Clock::now()+std::chrono::seconds(1);
             }
             try{for(auto& sequence:hooks.hotkeys())if(ready)queue(std::move(sequence));}
@@ -662,7 +694,10 @@ std::string dispatch(const std::string& command){
     if(running())return transact(command);
     // A status probe does not access HID and need not take device ownership.
     // The daemon may acquire its lock immediately after running() returned false.
-    if(command=="agent-status"||command=="agent-json")return "{\"native\":false,\"ready\":false,\"connected\":false,\"options_plus\":false}";
+    if(command=="agent-status"||command=="agent-json"){
+        const auto prefs=load_ui_prefs(ui_prefs_path_for(config_path()));
+        return std::string("{\"native\":false,\"ready\":false,\"connected\":false,\"options_plus\":false,\"log_level\":")+json(is_valid_log_level(prefs.log_level)?prefs.log_level:"info")+'}';
+    }
     // Same exclusive lock closes the check/start race with a newly started daemon.
     Fd lock;
     try{lock=acquire_lock();}catch(...){if(running())return transact(command);throw;}

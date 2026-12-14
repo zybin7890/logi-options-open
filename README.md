@@ -38,7 +38,7 @@
 | 应用专属配置、全局快捷键 | 已实现 | X11；原生 GNOME/KDE Wayland 已通过实际桌面交互测试，鼠标硬件待验收 |
 | Smart Actions、Actions Ring | 桌面编辑器、`DateTime`/`Widget`/`HostSwitch` 等动作、`.lp5`/`.lp4`/`.ini` 导入导出与槽位拖拽 | 结构化动作编辑、序列、原生环形菜单与子目录；原生剪贴板文本输入 |
 | HTTP API / MCP stdio / CLI | 已提供 | 已适配支持的 Linux 命令 |
-| Flow、配对、HUD 通知、托盘/配置迁移 | `windows-native` 已实现（Flow 已完成本地环回与协议单测；多机跨屏与蓝牙真机配对流程待多机验收）；固件更新不支持 | 已实现：系统托盘（`--tray` 与关闭最小化到托盘）、freedesktop DBus HUD 通知、Options+ `settings.db`/JSON 一键导入、Bolt/蓝牙配对助手、Flow 局域网发现与剪贴板同步（已完成 `127.0.0.1` 双实例环回单测；多机跨屏与真机配对流程待实机验收）；固件更新不支持 |
+| Flow、配对、HUD 通知、托盘/配置迁移 | `windows-native` 已实现（Flow 已完成本地环回与协议单测；多机跨屏与蓝牙真机配对流程待多机验收）；固件更新不支持 | 已实现：系统托盘（`--tray` 与关闭最小化到托盘）、开机自启（`~/.config/autostart`）、可调后台日志级别（`off|error|info|debug`）、freedesktop DBus HUD 通知、`settings.logi` 云同步（本地 OneDrive/Google Drive 目录、WebDAV ETag 与 Google Drive OAuth）、Options+ `settings.db`/JSON 一键导入、Bolt/蓝牙配对助手、Flow 局域网发现与剪贴板同步；固件更新不支持 |
 
 Windows 设备验证来自本项目开发过程；不意味着所有 Logitech 设备均兼容。Linux 的桌面/内核输入测试不等于鼠标硬件测试。Wayland 的应用识别、全局快捷键和 Text 输入通过原生 GNOME/KDE 桌面桥接实现，详见 [Linux 说明](linux/README.md#native-wayland-integration)。未启用对应桥接或缺少能力时明确拒绝相关配置，不用 Xwayland 冒充支持。[2026-11-11 验证记录](https://github.com/zybin7890/logi-options-open/actions/runs/43040247340)包含真实 GNOME/KDE Wayland 会话中的应用识别、快捷键释放顺序、Unicode 与连续文本输入、共享界面编辑以及 Ring 键盘焦点测试；测试没有连接物理鼠标。不要同时让 Solaar、logid 和本项目修改同一设备。
 

@@ -57,6 +57,12 @@ int main(){
     try{
         write_file(config,original);Child child(config);
         until([]{return has(transact("agent-status"),"\"ready\":true");},"Daemon did not become ready");
+        require(has(transact("log-level"),"\"log_level\":\"info\""),"Default log level mismatch");
+        require(has(transact("set-log-level debug"),"\"log_level\":\"debug\""),"Failed to set daemon log level to debug");
+        require(has(transact("agent-status"),"\"log_level\":\"debug\""),"agent-status missing updated log_level");
+        bool bad_level=false;try{transact("set-log-level bogus");}catch(const std::exception&){bad_level=true;}
+        require(bad_level,"Invalid log level accepted");
+        require(has(transact("set-log-level info"),"\"log_level\":\"info\""),"Failed to restore daemon log level");
         require(has(dispatch("status-json"),"Simulated HID++ mouse"),"Status did not traverse daemon IPC");
         std::vector<std::future<std::string>> clients;
         for(unsigned n=0;n<8;++n)clients.push_back(std::async(std::launch::async,[n]{return transact("set dpi "+std::to_string(1600+n*50));}));
