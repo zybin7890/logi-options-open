@@ -68,10 +68,12 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -1635,6 +1637,23 @@ int standaloneRingTest() {
 } // namespace
 
 int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--version" || arg == "-v") {
+            std::puts("logi-options-open 0.1.0-alpha.2");
+            return 0;
+        }
+        if (arg == "--help" || arg == "-h") {
+            std::puts("Usage: logi-options-open [options]\n"
+                      "  --tray                    Start minimized in the system tray (falls back if unavailable)\n"
+                      "  --config <path>           Use an explicit mappings.ini path\n"
+                      "  --ring <path> [--folder]  Open the Actions Ring standalone menu\n"
+                      "  --self-test               Run offline GUI/widget self-tests\n"
+                      "  -h, --help                Show this help message and exit\n"
+                      "  -v, --version             Show version information and exit");
+            return 0;
+        }
+    }
     QApplication application(argc, argv);
     const auto families=QFontDatabase::families();
 #ifdef Q_OS_WIN

@@ -312,7 +312,8 @@ void Controller::stop() {
     running_.store(false);
     if (wake_pipe_[1] >= 0) {
         const char b = 'x';
-        static_cast<void>(::write(wake_pipe_[1], &b, 1));
+        const auto written = ::write(wake_pipe_[1], &b, 1);
+        static_cast<void>(written);
     }
     if (accept_thread_.joinable()) accept_thread_.join();
     if (discovery_thread_.joinable()) discovery_thread_.join();

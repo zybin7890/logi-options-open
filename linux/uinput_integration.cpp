@@ -21,12 +21,20 @@ int main() {
     try {
         auto sink=loo_linux::make_uinput_sink();
         const auto root=std::filesystem::path("/sys/devices/virtual/input")/sink->sysname();
+        bool saw_eacces=false;
         for(unsigned attempt=0;attempt<40 && reader<0;++attempt) {
             if(std::filesystem::exists(root)) for(const auto& entry:std::filesystem::directory_iterator(root)) {
                 const auto name=entry.path().filename().string();
-                if(name.starts_with("event"))reader=open(("/dev/input/"+name).c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+                if(name.starts_with("event")) {
+                    reader=open(("/dev/input/"+name).c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+                    if(reader<0 && (errno==EACCES || errno==EPERM))saw_eacces=true;
+                }
             }
             if(reader<0)std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if(reader<0 && saw_eacces) {
+            std::cerr<<"SKIP: /dev/input/event* is not readable without input group/root; kernel input is NOT validated\n";
+            return 77;
         }
         if(reader<0)throw std::runtime_error("Created virtual input, but no readable evdev event node appeared");
         unsigned char bits[(KEY_MAX+8)/8]{};

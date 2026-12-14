@@ -14,6 +14,7 @@ fi
 shift
 build="${1:-build}"
 export XDG_SESSION_TYPE=x11
+export LOGI_RUN_DESKTOP_TESTS=1
 unset WAYLAND_DISPLAY
 export QT_QPA_PLATFORM=xcb
 mkdir -p "$build/test-evidence"

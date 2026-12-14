@@ -257,15 +257,15 @@ public:
         }mouse->channel->keep_notifications();
     }
     DeviceEvent read(unsigned timeout)override{
-        if(!mouse)return {DeviceEvent::Kind::disconnected};auto reply=mouse->channel->read(timeout);
+        if(!mouse)return {DeviceEvent::Kind::disconnected,{},0,0,0,false};auto reply=mouse->channel->read(timeout);
         if(reply.result==Result::timeout||reply.result==Result::stopped)return {};
-        if(!reply)return {DeviceEvent::Kind::disconnected};
+        if(!reply)return {DeviceEvent::Kind::disconnected,{},0,0,0,false};
         const auto& packet=reply.packet;if(packet.size!=20||packet.bytes[1]!=mouse->device.slot)return {};auto data=packet.data();
         if(packet.bytes[2]==mouse->thumb&&packet.bytes[3]==0)return {DeviceEvent::Kind::wheel,{},0,0,static_cast<std::int16_t>(word(data)),data[4]==1};
         if(packet.bytes[2]==mouse->buttons&&packet.bytes[3]==0){
-            DeviceEvent event{DeviceEvent::Kind::buttons};for(unsigned i=0;i<8;i+=2)if(auto id=word(data.subspan(i));id)event.buttons.push_back(id);return event;
+            DeviceEvent event{DeviceEvent::Kind::buttons,{},0,0,0,false};for(unsigned i=0;i<8;i+=2)if(auto id=word(data.subspan(i));id)event.buttons.push_back(id);return event;
         }
-        if(packet.bytes[2]==mouse->buttons&&packet.bytes[3]==0x10)return {DeviceEvent::Kind::motion,{},static_cast<std::int16_t>(word(data)),static_cast<std::int16_t>(word(data.subspan(2)))};
+        if(packet.bytes[2]==mouse->buttons&&packet.bytes[3]==0x10)return {DeviceEvent::Kind::motion,{},static_cast<std::int16_t>(word(data)),static_cast<std::int16_t>(word(data.subspan(2))),0,false};
         return {};
     }
     std::string command(const std::string& command)override{

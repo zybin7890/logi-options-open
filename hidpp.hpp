@@ -88,13 +88,13 @@ private:
 #ifdef _WIN32
     HANDLE handle_;
     HANDLE event_;
+    unsigned input_size_;
+    unsigned output_size_;
 #else
     void* handle_{};
 #endif
     StopHandle stop_;
     Milliseconds open_error_;
-    unsigned input_size_;
-    unsigned output_size_;
     Byte software_id_{3};
     std::array<Byte, 20> input_{};
     std::array<Byte, 20> output_{};

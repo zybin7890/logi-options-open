@@ -306,7 +306,8 @@ bool launch_bluetooth_pairing(std::string& tool_used, std::string& error_out) {
         argv.push_back(nullptr);
         execvp(argv[0], argv.data());
         const int err = errno;
-        static_cast<void>(write(pipes[1], &err, sizeof(err)));
+        const auto written = write(pipes[1], &err, sizeof(err));
+        static_cast<void>(written);
         _exit(127);
     }
     close(pipes[1]);

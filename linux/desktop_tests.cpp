@@ -112,6 +112,14 @@ template<class F>void until(const char* checkpoint,Desktop& desktop,Receiver& re
 }
 }
 int main() {
+    if(!std::getenv("LOGI_RUN_DESKTOP_TESTS")) {
+        const char* session=std::getenv("XDG_SESSION_TYPE");
+        if(!std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY") ||
+           (session && std::string_view(session)=="wayland")) {
+            std::cerr<<"SKIP: linux-desktop-behavior requires an X11 WM session (run via tests/run-linux-desktop-tests.sh or set LOGI_RUN_DESKTOP_TESTS=1)\n";
+            return 77;
+        }
+    }
     try {
         Receiver receiver;Desktop desktop;require(desktop.available(),desktop.reason().c_str());
         std::vector<std::vector<Action>> fired;
@@ -128,14 +136,14 @@ int main() {
         auto config=parse("[global]\n0053=Ctrl+A\n0056=Ctrl+C\n[loo-editor]\n0053=Ctrl+E\n[loobrowser]\n0053=Ctrl+B\n[hotkeys]\nCtrl+Shift+F10=Text(Triggered)\n");
         desktop.configure_hotkeys(config);
         receiver.activate(receiver.first);
-        until("editor foreground",desktop,receiver,[&]{const auto ids=desktop.foreground();return std::ranges::find(ids,"loo-editor")!=ids.end();},fired);
+        until("editor foreground",desktop,receiver,[&]{const auto ids=desktop.foreground();return std::ranges::find(ids,std::string("loo-editor"))!=ids.end();},fired);
         auto identity=desktop.foreground();
         require(!identity.empty() && identity.front()==normalized(std::filesystem::read_symlink("/proc/self/exe").filename().string()),"PID executable identity priority");
         desktop.inject_chord(lookup(config,{0x53,Direction::tap},identity)->front().keys);
         until("editor Ctrl+E input",desktop,receiver,[&]{return std::ranges::find(receiver.symbols,XK_e)!=receiver.symbols.end();},fired);
         receiver.create_browser();
         receiver.activate(receiver.second);
-        until("browser foreground",desktop,receiver,[&]{const auto ids=desktop.foreground();return std::ranges::find(ids,"loobrowser")!=ids.end();},fired);
+        until("browser foreground",desktop,receiver,[&]{const auto ids=desktop.foreground();return std::ranges::find(ids,std::string("loobrowser"))!=ids.end();},fired);
         desktop.inject_chord(lookup(config,{0x53,Direction::tap},desktop.foreground())->front().keys);
         desktop.inject_chord(lookup(config,{0x56,Direction::tap},desktop.foreground())->front().keys);
         until("browser Ctrl+B and inherited Ctrl+C input",desktop,receiver,[&]{return std::ranges::find(receiver.symbols,XK_b)!=receiver.symbols.end() && std::ranges::find(receiver.symbols,XK_c)!=receiver.symbols.end();},fired);

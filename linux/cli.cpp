@@ -26,6 +26,7 @@ std::filesystem::path default_linux_ini_near_exe() {
 void help() {
     std::cout << "Logi Options Open - experimental Linux backend\n"
         "logi-cli disclaimer | accept-disclaimer | check-disclaimer\n"
+        "logi-cli --help | --version\n"
         "logi-cli list | status | status-json | hosts | hosts-json | agent-status | desktop-status\n"
         "logi-cli pairing-status | pairing-json | bluetooth-pair | bolt-pair-open [secs] | bolt-pair-close\n"
         "logi-cli set <dpi|smartshift|ratchet|hires|invert|thumb-invert> <value>\n"
@@ -82,6 +83,10 @@ int main(int argc, char** argv) {
         const std::string command = argc > 1 ? argv[1] : "help";
         if (command == "help" || command == "--help" || command == "-h") {
             help();
+            return 0;
+        }
+        if (command == "--version" || command == "-v") {
+            std::cout << "logi-cli 0.1.0-alpha.2 (Linux)\n";
             return 0;
         }
         if (command == "desktop-status") {

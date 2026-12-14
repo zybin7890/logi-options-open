@@ -22,7 +22,7 @@ std::vector<Interface> enumerate() {
     return result;
 }
 Channel::Channel(const Interface& interface,StopHandle stop)
-    :stop_(stop),open_error_(0),input_size_(20),output_size_(20) {
+    :stop_(stop),open_error_(0) {
     handle_=hid_open_path(std::filesystem::path(interface.path).c_str());
     if (!handle_) open_error_=errno ? errno : EACCES;
 }
