@@ -66,7 +66,7 @@ struct WaylandDesktop::Impl {
     std::map<std::string,std::vector<Action>> triggers;
     std::deque<std::string> triggered,texts;
     std::set<unsigned> consumed;
-    Clock::time_point paste_deadline{};
+    Clock::time_point paste_deadline{},next_clipboard_write{};
     std::string pending_error;
     std::vector<std::string> foreground_cache;
     bool foreground_snapshot{};
@@ -220,12 +220,16 @@ std::vector<std::vector<Action>> WaylandDesktop::poll_hotkeys() {
         w.paste_serial=0;w.texts.clear();w.consumed.clear();
         throw std::runtime_error("Native clipboard paste timed out: no data-read acknowledgement; target must support Ctrl+V");
     }
-    if(!w.paste_serial && !w.texts.empty()) {
+    if(!w.paste_serial && !w.texts.empty() && Clock::now()>=w.next_clipboard_write) {
         auto text=std::move(w.texts.front());w.texts.pop_front();w.consumed.clear();
         auto reply=w.call("SetClipboard",g_variant_new("(s)",text.c_str()),G_VARIANT_TYPE("(u)"));guint32 serial{};g_variant_get(reply.get(),"(u)",&serial);
         if(!serial)throw std::runtime_error("Native compositor did not acknowledge clipboard ownership");
         w.paste_serial=serial;w.paste_deadline=Clock::now()+std::chrono::seconds(3);
         try{inject_chord({KEY_LEFTCTRL,KEY_V});}catch(...){w.paste_serial=0;w.texts.clear();throw;}
+        // Mutter may read the selection for its own cache before the client
+        // receives Ctrl+V. Keep this payload stable across input dispatch,
+        // without blocking the mouse loop or dropping the read requirement.
+        w.next_clipboard_write=Clock::now()+std::chrono::milliseconds(100);
     }
     return result;
 }
