@@ -140,6 +140,7 @@ set_tests_properties(smooth-math-production PROPERTIES TIMEOUT 10 LABELS "isolat
 
 add_executable(logi-smooth-events-tests smooth_events.cpp)
 add_executable(logi-smooth-snapshot-tests smooth_snapshot.cpp ../flow.cpp ../notifications_hud.cpp)
+target_compile_definitions(logi-smooth-snapshot-tests PRIVATE LOGI_VERSION="${PROJECT_VERSION}")
 set_target_properties(logi-smooth-snapshot-tests PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 target_compile_definitions(logi-smooth-snapshot-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 target_compile_options(logi-smooth-snapshot-tests PRIVATE -ffunction-sections -fdata-sections)

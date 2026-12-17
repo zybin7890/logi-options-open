@@ -6,6 +6,8 @@
 #include "assets.hpp"
 
 #include <QApplication>
+#include <QAction>
+#include <QMenu>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -16,6 +18,7 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -55,9 +58,7 @@
 #ifdef Q_OS_LINUX
 #include "linux_panel.hpp"
 #include "../linux/autostart_linux.hpp"
-#include <QAction>
 #include <QCloseEvent>
-#include <QMenu>
 #include <QSystemTrayIcon>
 #endif
 #ifdef LOGI_GUI_TEST
@@ -79,7 +80,7 @@
 
 namespace {
 
-constexpr auto title = "Logi Options Open";
+constexpr auto title = "LogiNative";
 QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
     QPixmap image(64,64);image.fill(Qt::transparent);image.setDevicePixelRatio(2);
     QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setPen(QPen(color,1.7,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
@@ -103,7 +104,12 @@ QIcon applicationIcon(QString name) {
     name.replace('\\','/');const auto base=QFileInfo(name).completeBaseName().toLower();
     const auto asset=base=="firefox"?QStringLiteral("firefox.png"):base=="chrome"?QStringLiteral("chrome.png"):
         (base=="wps" || base=="ksolaunch" || base=="et" || base=="wpp")?QStringLiteral("wps.png"):QString{};
-    if(!asset.isEmpty())return QIcon(loo_ui::assetPixmap(asset));
+    if(!asset.isEmpty()){
+        const auto path=loo_ui::assetPath(asset);
+        if(!path.startsWith(":/"))return QIcon(path);
+        const auto installed=QIcon::fromTheme(base);
+        return installed.isNull()?QIcon(path):installed;
+    }
     const auto executable=QFileInfo::exists(name)?name:QStandardPaths::findExecutable(name);
     if(!executable.isEmpty()){QFileIconProvider icons;const auto icon=icons.icon(QFileInfo(executable));if(!icon.isNull())return icon;}
     const auto themed=QIcon::fromTheme(base);return themed.isNull()?glyph("application"):themed;
@@ -327,8 +333,8 @@ public:
         layout->setContentsMargins(30, 0, 24, 12);layout->setSpacing(0);
         auto* titleBar=new QWidget(central);titleBar->setObjectName("titleBar");titleBar->setFixedHeight(34);titleBar->installEventFilter(this);
         auto* windowControls=new QHBoxLayout(titleBar);windowControls->setContentsMargins(0,0,0,0);windowControls->setSpacing(0);windowControls->addStretch();
-        auto* minimize=new QPushButton;minimize->setObjectName("minimizeWindow");minimize->setAccessibleName(QStringLiteral("最小化"));minimize->setIcon(glyph("minimize"));minimize->setFixedSize(48,32);windowControls->addWidget(minimize);
-        auto* closeWindow=new QPushButton;closeWindow->setObjectName("closeWindow");closeWindow->setAccessibleName(QStringLiteral("关闭窗口"));closeWindow->setIcon(glyph("close"));closeWindow->setFixedSize(48,32);windowControls->addWidget(closeWindow);
+        auto* minimize=new QPushButton;minimize->setObjectName("minimizeWindow");minimize->setAccessibleName(QStringLiteral("最小化"));minimize->setIcon(glyph("minimize"));minimize->setIconSize(QSize(30,30));minimize->setFixedSize(48,32);windowControls->addWidget(minimize);
+        auto* closeWindow=new QPushButton;closeWindow->setObjectName("closeWindow");closeWindow->setAccessibleName(QStringLiteral("关闭窗口"));closeWindow->setIcon(glyph("close"));closeWindow->setIconSize(QSize(30,30));closeWindow->setFixedSize(52,32);windowControls->addWidget(closeWindow);
         connect(minimize,&QPushButton::clicked,this,&QWidget::showMinimized);connect(closeWindow,&QPushButton::clicked,this,&QWidget::close);
         layout->addWidget(titleBar);
         auto* headerWidget=new QWidget(central);headerWidget->setObjectName("pageHeader");headerWidget->installEventFilter(this);
@@ -342,7 +348,14 @@ public:
         auto* refresh = new QPushButton(QStringLiteral("刷新设备"), central);refresh->setIcon(glyph("refresh"));refresh->setProperty("headerAction",true);header->addWidget(refresh);
         auto* smart = new QPushButton(central);smart->setObjectName("navSmart");smart->setIcon(glyph("smart"));smart->setToolTip(QStringLiteral("Smart Actions"));smart->setAccessibleName(smart->toolTip());header->addWidget(smart);
         auto* ring = new QPushButton(central);ring->setObjectName("navRing");ring->setIcon(glyph("ring"));ring->setToolTip(QStringLiteral("Actions Ring"));ring->setAccessibleName(ring->toolTip());header->addWidget(ring);
-        for(auto* button:{smart,ring}){button->setProperty("iconButton",true);button->setFixedSize(44,44);button->setIconSize(QSize(28,28));}
+        auto* settingsShortcut=new QPushButton(central);
+        settingsShortcut->setObjectName("homeSettings");
+        settingsShortcut->setIcon(glyph("settings"));
+        settingsShortcut->setToolTip(QStringLiteral("设置"));
+        settingsShortcut->setAccessibleName(settingsShortcut->toolTip());
+        header->addSpacing(36);
+        header->addWidget(settingsShortcut);
+        for(auto* button:{smart,ring,settingsShortcut}){button->setProperty("iconButton",true);button->setFixedSize(44,44);button->setIconSize(QSize(28,28));}
         profileHost_=new QWidget;profileBar_=new QHBoxLayout(profileHost_);profileBar_->setContentsMargins(0,0,0,0);profileBar_->setSpacing(8);header->addWidget(profileHost_);
         headerInset_=new QWidget;headerInset_->setFixedWidth(0);header->addWidget(headerInset_);
         layout->addWidget(headerWidget);
@@ -358,7 +371,7 @@ public:
         addProfile->setObjectName(QStringLiteral("addProfile")); profiles->addWidget(addProfile);
         layout->addWidget(profileEditor_);profileEditor_->hide();
         auto* body=new QHBoxLayout;body->setSpacing(12);layout->addLayout(body,1);
-        auto* navigationWidget=new QWidget;navigation_=navigationWidget;navigationWidget->setFixedWidth(174);auto* navigation=new QVBoxLayout(navigationWidget);navigation->setContentsMargins(0,0,0,0);navigation->setSpacing(9);navigation->addStretch();body->addWidget(navigationWidget);
+        auto* navigationWidget=new QWidget;navigation_=navigationWidget;navigationWidget->setFixedWidth(174);auto* navigation=new QVBoxLayout(navigationWidget);navigation->setContentsMargins(0,0,0,0);navigation->setSpacing(15);navigation->addStretch();body->addWidget(navigationWidget);
         auto* tabs = new QTabWidget(central);
         tabs->setObjectName(QStringLiteral("pages"));
         tabs->tabBar()->hide();pages_=tabs;
@@ -538,13 +551,37 @@ public:
             if(!path.isEmpty())importConfiguration(path);
         });
         tabs->addTab(settings,QStringLiteral("设置"));
-        auto* homePage=new QWidget;auto* homeLayout=new QVBoxLayout(homePage);homeLayout->addStretch();
-        auto* deviceCard=new QToolButton;deviceCard->setObjectName("openDevice");deviceCard->setText(QStringLiteral("MX Master 3S"));
-        deviceCard->setIcon(QIcon(loo_ui::assetPixmap(QStringLiteral("front.png"))));deviceCard->setIconSize(QSize(200,300));
-        deviceCard->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);deviceCard->setFixedSize(280,390);
-        deviceCard->setStyleSheet("QToolButton{background:transparent;border:0;border-radius:12px;padding:24px;font-size:20px;}QToolButton:hover{background:#222222;}");
-        homeLayout->addWidget(deviceCard,0,Qt::AlignHCenter);homeLayout->addStretch();tabs->addTab(homePage,QStringLiteral("首页"));
+        auto* homePage=new QWidget;
+        auto* homeLayout=new QGridLayout(homePage);
+        homeLayout->setColumnStretch(0,1);
+        homeLayout->setColumnStretch(2,1);
+        homeLayout->setHorizontalSpacing(32);
+        auto* deviceCard=new QToolButton;
+        deviceCard->setObjectName("openDevice");
+        deviceCard->setText(QStringLiteral("MX Master 3S"));
+        deviceCard->setIcon(QIcon(loo_ui::assetPixmap(QStringLiteral("front.png"))));
+        deviceCard->setIconSize(QSize(154,225));
+        deviceCard->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        deviceCard->setFixedSize(208,278);
+        deviceCard->setStyleSheet("QToolButton{background:transparent;border:0;border-radius:12px;padding:8px;font-size:19px;}QToolButton:hover{background:#222222;}");
+        auto* addDevice=new QPushButton(QStringLiteral("添加设备"));
+        addDevice->setObjectName("homeAddDevice");
+        addDevice->setIcon(glyph("add"));
+        addDevice->setIconSize(QSize(24,24));
+        addDevice->setMinimumSize(160,46);
+        homeLayout->setRowStretch(0,1);
+        homeLayout->setRowStretch(3,1);
+        homeLayout->addWidget(deviceCard,1,1,Qt::AlignCenter);
+        homeLayout->addWidget(addDevice,1,2,Qt::AlignLeft|Qt::AlignVCenter);
+        tabs->addTab(homePage,QStringLiteral("首页"));
         connect(deviceCard,&QToolButton::clicked,this,[tabs]{tabs->setCurrentIndex(1);});
+        connect(settingsShortcut,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(7);});
+        connect(addDevice,&QPushButton::clicked,this,[this,tabs]{
+            tabs->setCurrentIndex(5);
+#ifdef Q_OS_LINUX
+            pairingPage_->refresh();
+#endif
+        });
         const QList<QPair<QString,int>> navigationPages{{QStringLiteral("按钮"),1},{QStringLiteral("指向和滚动"),0},
             {QStringLiteral("EASY-SWITCH"),5},{QStringLiteral("FLOW"),6},{QStringLiteral("设置"),7}};
         auto* navGroup=new QButtonGroup(this);navGroup->setExclusive(true);
@@ -553,18 +590,18 @@ public:
             const QString iconName=index==1?"buttons":index==0?"pointer":index==5?"easy":index==6?"flow":"settings";
             button->setIcon(glyph(iconName));button->setIconSize(QSize(23,23));
             connect(button,&QPushButton::toggled,this,[button,iconName](bool on){button->setIcon(glyph(iconName,QColor(on?"#101010":"#eeeeee")));});
-            button->setProperty("navigation",true);button->setCheckable(true);button->setFixedWidth(174);button->setMinimumHeight(44);
+            button->setProperty("navigation",true);button->setCheckable(true);button->setFixedWidth(index==5?162:index==0?148:index==6?114:104);button->setMinimumHeight(42);
             navGroup->addButton(button,index);navigation->addWidget(button);
             connect(button,&QPushButton::clicked,this,[this,index]{pages_->setCurrentIndex(index);});
         }
         navigation->addStretch();
-        connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh](int index){
+        connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut](int index){
             if(auto* button=navGroup->button(index))button->setChecked(true);
             const bool editing=(index==0 && pointerCanvas_->selectedIndex()>=0)||(index==1 && buttonCanvas_->selectedIndex()>=0);
             navigationWidget->setVisible(index!=8 && index!=2 && index!=3 && !editing);
             const auto hour=QTime::currentTime().hour();
             heading->setText(index==8?(hour<11?QStringLiteral("早上好"):hour<18?QStringLiteral("下午好"):QStringLiteral("晚上好")):index==2?QStringLiteral("Smart Actions"):index==3?QStringLiteral("Actions Ring"):QStringLiteral("MX Master 3S"));
-            heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);refresh->setVisible(index==8);
+            heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);refresh->setVisible(index==8);settingsShortcut->setVisible(index==8);
             headerInset_->setFixedWidth(editing?352:0);
             profileEditor_->hide();rebuildProfiles();
         });
@@ -575,6 +612,14 @@ public:
         tabs->setCurrentIndex(8);
         auto* footer = new QHBoxLayout;
         battery_=new QLabel(QStringLiteral("电量 —"));battery_->setObjectName("battery");footer->addWidget(battery_);footer->addStretch();
+        auto* homeBattery=new QLabel(battery_->text());
+        homeBattery->setObjectName("homeBattery");
+        homeBattery->setStyleSheet("background:#101010;color:#8fe34a;border:1px solid #333;border-radius:4px;padding:8px 12px;font-weight:600;");
+        homeLayout->addWidget(homeBattery,2,1,Qt::AlignHCenter);
+        battery_->hide();
+        connect(tabs,&QTabWidget::currentChanged,this,[this](int index){
+            battery_->setVisible(index!=8 && index!=2 && index!=3);
+        });
         footer->addWidget(new QSizeGrip(central),0,Qt::AlignBottom);
         layout->addLayout(footer);
         status_ = new QLabel(central);
@@ -594,7 +639,7 @@ public:
             const auto rawName = profileName_->text().trimmed().toLower();
             if (rawName.isEmpty() || rawName.contains('[') || rawName.contains(']') || rawName.contains('\n') ||
                 rawName == QStringLiteral("hotkeys") || rawName == QStringLiteral("ring") || rawName.startsWith(QStringLiteral("ring/"))) {
-                message(QStringLiteral("Enter an application executable name or WM_CLASS."), true); return;
+                message(QStringLiteral("请输入应用程序名称或 WM_CLASS。"), true); return;
             }
             const auto name=loo_ui::platform::profileName(rawName);
             int index = profile_->findData(name);
@@ -608,7 +653,7 @@ public:
             "QMainWindow,QWidget{background:#1a1a1a;color:#eeeeee;font-size:15px;}"
             "QMainWindow{border:1px solid #555555;}QLabel{background:transparent;}"
             "QTabWidget::pane{border:0;}QPushButton[navigation=true]{text-align:left;border:0;border-radius:3px;background:transparent;padding:10px 12px;font-weight:600;}"
-            "QPushButton[navigation=true]:checked{color:#101010;background:#00cbbd;}"
+            "QPushButton[navigation=true]:checked{color:#101010;background:#00d8c6;}"
             "QPushButton[navigation=true]:hover:!checked{background:#242424;}"
             "QPushButton[iconButton=true],QPushButton[headerAction=true],QPushButton#minimizeWindow,QPushButton#closeWindow{border:0;background:transparent;border-radius:3px;padding:0;}"
             "QPushButton[headerAction=true]{padding:8px 12px;}"
@@ -714,6 +759,7 @@ public:
         updateThumbInvert();
         const auto batVal = object.value(QStringLiteral("battery"));
         battery_->setText(batVal.isDouble()?QStringLiteral("%1%  ▰").arg(batVal.toInt()):QStringLiteral("电量 —"));
+        findChild<QLabel*>("homeBattery")->setText(battery_->text());
 #ifdef Q_OS_LINUX
         lastDeviceSummary_ = object.value(QStringLiteral("device")).toString(QStringLiteral("HID++ mouse"));
         if (batVal.isDouble()) {
@@ -836,7 +882,11 @@ private:
         profileHost_->setVisible(visible);
         if(!visible)return;
         const int count=pages_->currentIndex()==0?1:profile_->count();
+        constexpr int visibleApps=5;
+        const int selectedApp=pages_->currentIndex()==0?0:profile_->currentIndex();
+        const int first=std::clamp(selectedApp-visibleApps/2,1,std::max(1,count-visibleApps));
         for(int i=0;i<count;++i){
+            if(i>0 && (i<first || i>=first+visibleApps))continue;
             const auto name=profile_->itemData(i).toString();
             auto* button=new QPushButton;
             button->setObjectName(QStringLiteral("profile_%1").arg(name));button->setFixedSize(48,48);
@@ -846,6 +896,19 @@ private:
             if(name=="global" && selected)button->setIcon(glyph("global",QColor("#00cbbd")));
             button->setStyleSheet(QStringLiteral("QPushButton{border:0;border-radius:0;background:transparent;padding:6px 8px 8px;border-bottom:3px solid %1;}QPushButton:hover{background:#242424;}").arg(selected?"#00cbbd":"transparent"));
             connect(button,&QPushButton::clicked,this,[this,i]{profile_->setCurrentIndex(i);rebuildProfiles();});profileBar_->addWidget(button);
+        }
+        if(count>visibleApps+1){
+            auto* more=new QToolButton;
+            more->setText(QStringLiteral("…"));
+            more->setAccessibleName(QStringLiteral("全部应用"));
+            more->setPopupMode(QToolButton::InstantPopup);
+            auto* menu=new QMenu(more);
+            for(int i=1;i<count;++i){
+                auto* action=menu->addAction(profile_->itemText(i));
+                connect(action,&QAction::triggered,this,[this,i]{profile_->setCurrentIndex(i);});
+            }
+            more->setMenu(menu);
+            profileBar_->addWidget(more);
         }
         if(pages_->currentIndex()==1 || pages_->currentIndex()==2){
             auto* add=new QPushButton;add->setIcon(glyph("add"));add->setIconSize(QSize(27,27));add->setProperty("iconButton",true);add->setObjectName("openAddProfile");add->setAccessibleName(QStringLiteral("添加应用程序"));add->setToolTip(add->accessibleName());add->setFixedSize(48,48);
@@ -865,9 +928,15 @@ private:
                     {"Ctrl+Tab",QStringLiteral("下一个标签页")},{"Ctrl+Shift+Tab",QStringLiteral("上一个标签页")}};
                 return names.value(value,value);
             };
-            buttonCanvas_->setLabels({caption(values.value("0052")),caption(values.value("00c4")),
-                caption(values.value("thumb.left"))+QStringLiteral(" / ")+caption(values.value("thumb.right")),
-                caption(values.value("0056")),caption(values.value("0053")),caption(values.value("00c3"))});
+            const auto left=values.value("thumb.left"),right=values.value("thumb.right");
+            const auto wheel=left=="VolumeDown" && right=="VolumeUp"?QStringLiteral("音量升高/降低"):
+                left=="Ctrl+Shift+Tab" && right=="Ctrl+Tab"?QStringLiteral("切换标签页"):
+                caption(left)+QStringLiteral(" / ")+caption(right);
+            const bool desktops=values.value("00c3.left")==loo_ui::platform::desktopNavigation(false) &&
+                values.value("00c3.right")==loo_ui::platform::desktopNavigation(true);
+            const auto gesture=desktops?QStringLiteral("手势 · 虚拟桌面"):caption(values.value("00c3"));
+            buttonCanvas_->setLabels({caption(values.value("0052")),caption(values.value("00c4")),wheel,
+                caption(values.value("0056")),caption(values.value("0053")),gesture});
         }
         rebuildProfiles();
     }
@@ -919,9 +988,7 @@ private:
         connect(dpi_, &QSpinBox::valueChanged, this, [this](int value) { setSetting(QStringLiteral("dpi"), value); });
         connect(smartShift_, &QSpinBox::valueChanged, this, [this](int value) { setSetting(QStringLiteral("smartshift"), value); });
         layout->addWidget(group);
-        auto* description = new QLabel(QStringLiteral("更改立即生效"), drawer);
-        description->setWordWrap(true);
-        layout->addWidget(description);
+
         layout->addStretch();
         pointerCanvas_->selected=[this,drawer,title,form,dpiRow](int index){
             pointerCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("滚轮"),QStringLiteral("指针速度"),QStringLiteral("拇指滚轮")}[index]);
@@ -985,9 +1052,6 @@ private:
                 scheduleSave();
             });
         }
-        auto* help = new QLabel(QStringLiteral("更改立即生效。应用专属设置会继承未修改的全局设置。"), page);
-        help->setWordWrap(true);
-        form->addRow(help);
         scroll->setWidget(page);
         buttonCanvas_->selected=[this,drawer,title,form](int index){
             buttonCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("中键"),QStringLiteral("顶部按钮"),QStringLiteral("拇指滚轮"),QStringLiteral("前进"),QStringLiteral("后退"),QStringLiteral("手势")}[index]);
@@ -1208,7 +1272,7 @@ private:
             draft_ = advanced_->toPlainText();
             scheduleSave();
         });
-        layout->addWidget(new QLabel(QStringLiteral("Invalid edits stay here; the last valid file and active mappings are retained."), page));
+        layout->addWidget(new QLabel(QStringLiteral("校验失败时保留上一次生效的配置。"), page));
         return page;
     }
 
@@ -1277,16 +1341,18 @@ private:
             if (ok && parse.error == QJsonParseError::NoError && document.isObject()) applyStatus(document.object());
             else {
                   confirmedSettings_ = {};
-                device_->setText(QStringLiteral("Device unavailable"));
+                device_->setText(QStringLiteral("设备未连接"));
+                battery_->setText(QStringLiteral("电量 —"));
+                findChild<QLabel*>("homeBattery")->setText(QStringLiteral("设备未连接"));
                 thumbInvertSupported_ = false;
                 dpi_->setEnabled(false); slider_->setEnabled(false); smartShift_->setEnabled(false);
                 for (auto* check : checks_) check->setEnabled(false);
                 message(error.isEmpty() ? QStringLiteral("Invalid device status response.") : error, true);
-            }
 #ifdef Q_OS_LINUX
-            lastDeviceSummary_ = QStringLiteral("设备未连接");
-            updateTraySummary();
+                lastDeviceSummary_ = QStringLiteral("设备未连接");
+                updateTraySummary();
 #endif
+            }
         }});
         refreshAgent();
     }
@@ -1296,14 +1362,14 @@ private:
             QJsonParseError parse{};
             const auto document = QJsonDocument::fromJson(output.toUtf8(), &parse);
             if (!ok || parse.error != QJsonParseError::NoError || !document.isObject()) {
-                agent_->setText(QStringLiteral("Backend status unavailable"));
+                agent_->setText(QStringLiteral("无法获取后台状态"));
                 message(error.isEmpty() ? QStringLiteral("Invalid backend status response.") : error, true);
                 return;
             }
             const bool running = document.object().value(QStringLiteral("native")).toBool();
             backendRunning_ = running;
             updateThumbInvert();
-            agent_->setText(running ? QStringLiteral("Backend running · device readiness shown separately") : QStringLiteral("Backend stopped"));
+            agent_->setText(running ? QStringLiteral("后台运行中") : QStringLiteral("后台已停止"));
             start_->setEnabled(!running);
             stop_->setEnabled(running);
 #ifdef Q_OS_LINUX
@@ -1343,7 +1409,7 @@ private:
     void scheduleSave() {
         ++revision_;
         if (!runtime_) return;
-        message(QStringLiteral("Validating changes…"));
+        message(QStringLiteral("正在校验配置…"));
         saveTimer_.start();
     }
 
@@ -1727,6 +1793,15 @@ int interactionTests() {
         return QDir().mkpath(evidence) && widget.grab().save(QDir(evidence).filePath(name));
     };
     if (!screenshot(window, QStringLiteral("linux-home.png"))) return 26;
+    auto* homeTabs=window.findChild<QTabWidget*>("pages");
+    for(const auto& entry:QList<QPair<QString,int>>{{"homeSettings",7},{"homeAddDevice",5}}){
+        auto* button=window.findChild<QPushButton*>(entry.first);
+        if(!button || !button->isVisible())return 64;
+        QTest::mouseClick(button,Qt::LeftButton);
+        if(homeTabs->currentIndex()!=entry.second)return 65;
+        QTest::mouseClick(window.findChild<QPushButton*>("homeNavigation"),Qt::LeftButton);
+        if(homeTabs->currentIndex()!=8)return 66;
+    }
     QTest::mouseClick(window.findChild<QToolButton*>(QStringLiteral("openDevice")),Qt::LeftButton);
     if (!screenshot(window, QStringLiteral("linux-main-settings.png"))) return 26;
     auto await = [](const std::function<bool()>& condition) {
@@ -1860,7 +1935,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--version" || arg == "-v") {
-            std::puts("logi-options-open 0.1.0-alpha.2");
+            std::puts("logi-options-open " LOGI_OPEN_VERSION);
             return 0;
         }
         if (arg == "--help" || arg == "-h") {
@@ -1883,9 +1958,19 @@ int main(int argc, char** argv) {
 #endif
     QFont uiFont=application.font();
     for(const auto& family:preferred)if(families.contains(family)){uiFont.setFamily(family);break;}
+    const auto fontDir=loo_ui::assetDirectory()+QStringLiteral("/fonts/");
+    for(const auto* file:{"BrownLogitechPan-Regular.otf","BrownLogitechPan-Medium.otf","BrownLogitechPan-Bold.otf"}){
+        const auto path=fontDir+QString::fromLatin1(file);
+        if(!QFileInfo::exists(path))continue;
+        const auto id=QFontDatabase::addApplicationFont(path);
+        if(id<0)continue;
+        const auto names=QFontDatabase::applicationFontFamilies(id);
+        if(!names.isEmpty() && QString::fromLatin1(file).endsWith("Regular.otf"))
+            uiFont.setFamilies(QStringList{names.first(),uiFont.family()});
+    }
     uiFont.setPointSize(10);uiFont.setStyleStrategy(QFont::PreferAntialias);application.setFont(uiFont);
     QCoreApplication::setApplicationName(QStringLiteral("logi-options-open"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0-alpha.2"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(LOGI_OPEN_VERSION));
 #ifdef LOGI_GUI_TEST
     qputenv("LOGI_GUI_TRACE","1");
     const int result = application.arguments().contains(QStringLiteral("--standalone-ring"))?standaloneRingTest():interactionTests();

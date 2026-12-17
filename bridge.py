@@ -25,7 +25,7 @@ LOG = CONFIG.parent / "agent.log"
 CREATE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if WINDOWS else 0
 SETTINGS = ("dpi", "smartshift", "ratchet", "hires", "invert", "thumb-invert")
 LOCK = threading.Lock()
-NAME = {"name": "logi-options-open", "version": "0.1.0-alpha.2"}
+NAME = {"name": "logi-options-open", "version": "0.2.1"}
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MODERN = "2026-07-28"
 

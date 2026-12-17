@@ -1,10 +1,12 @@
 # Logi Options Open
 
+**LogiNative 0.2.1 · Linux x86_64 试用版**　[下载与安装](linux/README.md) · [获取最新通过测试的构建](https://github.com/zybin7890/logi-options-open/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
+
 [下载 LogiNative 0.2.1 · Windows x64 原生版](https://github.com/zybin7890/logi-options-open/releases/download/windows-native-v0.2.1/LogiNative-0.2.1-Windows-x64.zip) · [版本和升级说明](windows-native/README.md)
 
 > **声明：本项目为独立第三方实验性开源软件，不是 Logitech / 罗技官方软件，尚不成熟，目前仅提供 MX Master 3S（Master 系列）基础功能；无账号、广告、营销与遥测，不提供任何担保。**
 
-最新 Windows 纯 Win32 / C++26 候选见 [windows-native](windows-native/README.md)（139 项离线与环回单测通过，仓库开源协议已切换为 `AGPL-3.0-or-later`），包含独立构建入口、连续媒体手势、Flow 跨屏发现与剪贴板、Bolt/蓝牙配对、OSD 通知、`.lp5`/`.lp4` 动作环备份、系统托盘（`--tray`）、原版 `settings.db` 一键导入及中英双语界面。Linux 保留共享 Qt 原生界面与 GNOME/KDE Wayland 桥接。
+最新 Windows 纯 Win32 / C++26 版本见 [windows-native](windows-native/README.md)（139 项离线与环回单测通过，仓库开源协议已切换为 `AGPL-3.0-or-later`），包含独立构建入口、连续媒体手势、Flow 跨屏发现与剪贴板、Bolt/蓝牙配对、OSD 通知、`.lp5`/`.lp4` 动作环备份、系统托盘（`--tray`）、原版 `settings.db` 一键导入及中英双语界面。Linux 使用 Qt 6 原生界面，提供 GNOME 和 KDE Wayland 桥接。
 
 **独立第三方、实验性、尚不成熟。与 Logitech / 罗技无隶属关系，未获其认可或支持。**
 
@@ -34,7 +36,7 @@
 
 | 功能 | Windows | Linux（实验性） |
 |---|---|---|
-| 原生设置界面 | 共用 Qt6 Widgets 源码 | 共用 Qt6 Widgets 源码 |
+| 原生设置界面 | LogiNative Win32，另有 Qt 版 | LogiNative Qt 6 |
 | 电量、DPI、SmartShift、滚轮参数 | 已实现；MX Master 3S + Bolt 本机验证 | 已移植；需要 Linux 实机验收 |
 | 全局按键、拇指滚轮、四向手势 | 已实现；本机验证 | hidapi + uinput 后端；需要实机验收 |
 | 应用专属配置、全局快捷键 | 已实现 | X11；原生 GNOME/KDE Wayland 已通过实际桌面交互测试，鼠标硬件待验收 |

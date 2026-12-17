@@ -1,4 +1,9 @@
-# Linux experimental backend
+# LogiNative 0.2.1 · Linux x86_64
+
+在 [GitHub Actions](https://github.com/zybin7890/logi-options-open/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess) 打开最新成功的主线构建。Ubuntu 24.04 用户下载 `loginative-linux-deb`，解压后用 `sudo apt install ./logi-options-open_0.2.1_amd64.deb` 安装，从应用菜单打开 LogiNative。便携版下载 `logi-options-open-linux-x64`，解开其中的 tar.gz 后运行 `./bin/logi-options-open`。两种方式的设备访问权限见下方 Permissions and startup。
+
+首页可进入鼠标、添加设备、设置、Smart Actions 和 Actions Ring。Linux 使用 Qt 6 和原生 hidraw/uinput 后台。公开版本内置项目绘制的鼠标示意图。如有可用的桌面版资源，可将本机 LogiNative 的 `assets` 整个目录放在便携版 `bin/` 下或 `~/.local/share/logi-options-open/` 下。应用会加载鼠标图片、应用图标和 fonts 目录内的 BrownLogitechPan 字体。保留原有 Linux 配置，Windows 路径和快捷键需要按 Linux 桌面环境设置。
+
 
 This is a native C++26 HID++ backend using HIDAPI's hidraw transport and Linux
 uinput, with a Qt 6 Widgets interface. It is independent third-party software,

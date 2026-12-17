@@ -6,7 +6,7 @@ repo_root="$(cd -- "$script_dir/../.." && pwd)"
 
 build_dir="${1:-$repo_root/build}"
 out_dir="${2:-$build_dir}"
-version="${LOGI_DEB_VERSION:-0.1.0-alpha.2}"
+version="${LOGI_DEB_VERSION:-}"
 arch="amd64"
 pkg="logi-options-open"
 
@@ -16,7 +16,11 @@ if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
     cmake -S "$repo_root" -B "$build_dir" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 fi
 
-cmake --build "$build_dir" --parallel
+if [[ -z "$version" ]]; then
+    version="$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$build_dir/CMakeCache.txt")"
+    : "${version:?Missing project version}"
+fi
+cmake --build "$build_dir" --parallel 2
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/logi-deb-stage.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
@@ -116,8 +120,8 @@ Architecture: amd64
 Installed-Size: $installed_size
 Maintainer: Logi Options Open contributors <noreply@example.invalid>
 Depends: $shlib_deps, python3 (>= 3.10)
-Recommends: bluez, xdg-utils, libsqlite3-0
-Suggests: qt6-wayland, solaar
+Recommends: bluez, xdg-utils, libsqlite3-0, qt6-wayland
+Suggests: solaar
 Description: Experimental native C++26/Qt6 Logitech HID++ mouse configurator
  Native C++26 HID++ backend (hidraw + uinput) and Qt6 Widgets settings GUI
  for Logitech Master series mice (targeting MX Master 3S). Includes Smart

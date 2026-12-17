@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (command == "--version" || command == "-v") {
-            std::cout << "logi-cli 0.1.0-alpha.2 (Linux)\n";
+            std::cout << "logi-cli " LOGI_OPEN_VERSION " (Linux)\n";
             return 0;
         }
         if (command == "desktop-status") {
