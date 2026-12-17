@@ -784,8 +784,11 @@ public:
             !checks_.value(QStringLiteral("thumb-invert"))->isEnabled();
     }
 
+    bool configurationBusy() const {
+        return active_ || !tasks_.empty() || saveTimer_.isActive();
+    }
     bool exportConfiguration(const QString& path) {
-        if(active_||!tasks_.empty()||saveTimer_.isActive()) {message(QStringLiteral("请等待当前设置保存完成。"),true);return false;}
+        if(configurationBusy()) {message(QStringLiteral("请等待当前设置保存完成。"),true);return false;}
         if(QFileInfo(path).absoluteFilePath()==QFileInfo(config_).absoluteFilePath()) {message(QStringLiteral("请选择与当前配置不同的备份路径。"),true);return false;}
         try {
             const auto bytes=readFile(config_).toUtf8();
@@ -801,7 +804,7 @@ public:
     }
 
     void importConfiguration(const QString& path) {
-        if(active_||!tasks_.empty()||saveTimer_.isActive()) {message(QStringLiteral("请等待当前设置保存完成。"),true);return;}
+        if(configurationBusy()) {message(QStringLiteral("请等待当前设置保存完成。"),true);return;}
         try {
             QFile file(path);if(!file.open(QIODevice::ReadOnly))throw std::runtime_error("Cannot read backup");
             const auto bytes=file.read(131073);
@@ -1835,6 +1838,11 @@ int interactionTests() {
         !window.findChild<QPushButton*>(QStringLiteral("cloudSaveOptions"))) return 63;
 #endif
     const auto backupPath=directory.filePath(QStringLiteral("backup.ini"));
+    // The real CLI validator may still be running on fast test desktops.
+    if(!await([&]{return !window.configurationBusy();})) {
+        qCritical("Configuration queue still busy before export");
+        return 51;
+    }
     if(!window.exportConfiguration(backupPath))return 51;
     const auto backup=loo_backup::decode(readFile(backupPath).toUtf8().toStdString());
     if(backup.mappings!=initial.toUtf8().toStdString())return 52;
