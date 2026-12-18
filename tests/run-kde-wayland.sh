@@ -80,7 +80,11 @@ if [[ "${LOGI_TEST_ALLOW_DEVICE_ACL:-}" == 1 ]]; then
                 [[ -f "$name" ]] || continue
                 [[ "$(cat "$name")" == "Logi Options Open virtual input" ]] || continue
                 event="${name%/device/name}"; event="${event##*/}"
-                sudo -n setfacl -m "u:$(id -u):r" "/dev/input/$event"
+                # Worker replacement can remove the node between sysfs and setfacl.
+                # Keep scanning for its successor. The evdev readiness check still
+                # fails if the new device cannot be opened.
+                [[ -r "/dev/input/$event" ]] && continue
+                sudo -n setfacl -m "u:$(id -u):r" "/dev/input/$event" || continue
             done
             sleep 0.05
         done
