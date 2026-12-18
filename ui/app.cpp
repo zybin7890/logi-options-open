@@ -48,6 +48,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QPainter>
+#include <QElapsedTimer>
 #include <QVariantAnimation>
 #include <QButtonGroup>
 #include <QToolButton>
@@ -64,7 +65,6 @@
 #endif
 #ifdef LOGI_GUI_TEST
 #include <QtTest/QTest>
-#include <QElapsedTimer>
 #include <QDebug>
 #include <QScreen>
 #include <QWindow>
@@ -224,6 +224,45 @@ protected:
         if(hasFocus()){p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor("#00d8c6"),1));p.drawRoundedRect(track.adjusted(-3,-3,3,3),15,15);}
     }
 private:QVariantAnimation animation_;qreal position_{};
+};
+
+class StepNumbers final : public QHeaderView {
+    int source_=-1,over_=-1;
+    QElapsedTimer pressed_;
+public:
+    std::function<void(int,int)> reorder;
+    explicit StepNumbers(QWidget* parent):QHeaderView(Qt::Vertical,parent) {
+        setFixedWidth(62);setSectionResizeMode(QHeaderView::Fixed);
+        setDefaultSectionSize(56);viewport()->setCursor(Qt::OpenHandCursor);
+        setAccessibleName(QStringLiteral("按住编号拖动操作排序"));
+        setToolTip(QStringLiteral("按住编号拖动排序"));
+    }
+protected:
+    void paintSection(QPainter* p,const QRect& r,int i)const override {
+        p->save();p->setRenderHint(QPainter::Antialiasing);
+        p->fillRect(r,QColor("#101010"));
+        const QRect circle(r.center().x()-19,r.center().y()-19,39,39);
+        const bool active=i==source_ || i==over_;
+        p->setPen(active?QColor("#00ddcc"):QColor("#666666"));
+        p->setBrush(active?QColor("#123b38"):QColor("#181818"));p->drawEllipse(circle);
+        p->setPen(active?QColor("#00ddcc"):QColor("#eeeeee"));
+        p->drawText(circle,Qt::AlignCenter,QString::number(i+1));p->restore();
+    }
+    void mousePressEvent(QMouseEvent* event)override {
+        if(event->button()!=Qt::LeftButton)return;
+        source_=logicalIndexAt(event->position().toPoint());pressed_.start();
+        viewport()->setCursor(Qt::ClosedHandCursor);viewport()->update();
+    }
+    void mouseMoveEvent(QMouseEvent* event)override {
+        if(source_<0 || pressed_.elapsed()<60)return;
+        over_=logicalIndexAt(event->position().toPoint());viewport()->update();
+    }
+    void mouseReleaseEvent(QMouseEvent* event)override {
+        if(event->button()!=Qt::LeftButton)return;
+        const int from=source_,to=logicalIndexAt(event->position().toPoint());
+        source_=over_=-1;viewport()->setCursor(Qt::OpenHandCursor);viewport()->update();
+        if(from>=0 && to>=0 && from!=to && pressed_.elapsed()>=60 && reorder)reorder(from,to);
+    }
 };
 
 class Window : public QMainWindow {
@@ -872,7 +911,8 @@ private:
             .arg(checks_.value("invert")->isChecked()?QStringLiteral("反向"):QStringLiteral("标准"))
             .arg(checks_.value("hires")->isChecked()?QStringLiteral("开启"):QStringLiteral("关闭")),
             QStringLiteral("速度：%1 DPI").arg(dpi_->value()),
-            checks_.value("thumb-invert")->isChecked()?QStringLiteral("滚动方向：反向"):QStringLiteral("滚动方向：默认")});
+            QStringLiteral("速度：%1%\n滚动方向：%2").arg(thumbSpeed_->value())
+                .arg(checks_.value("thumb-invert")->isChecked()?QStringLiteral("反向"):QStringLiteral("默认"))});
     }
     QWidget* informationPage(const QString& title,const QString& detail) {
         auto* page=new QWidget;auto* layout=new QVBoxLayout(page);layout->setContentsMargins(80,80,80,80);layout->addStretch();
@@ -969,6 +1009,20 @@ private:
         dpi_->setEnabled(false); slider_->setEnabled(false);
         dpiLayout->addWidget(slider_, 1); dpiLayout->addWidget(dpi_);
         form->addRow(QStringLiteral("指针速度"), dpiRow);
+        auto* speedRow=new QWidget(group);
+        auto* speedLayout=new QHBoxLayout(speedRow);speedLayout->setContentsMargins(0,0,0,0);
+        thumbSpeed_=new QSlider(Qt::Horizontal,speedRow);thumbSpeed_->setObjectName("thumbSpeed");
+        thumbSpeed_->setRange(10,200);thumbSpeed_->setValue(100);
+        auto* percent=new QLabel("100%");percent->setMinimumWidth(50);
+        speedLayout->addWidget(thumbSpeed_);speedLayout->addWidget(percent);
+        form->addRow(QStringLiteral("拇指滚轮速度（全局）"),speedRow);
+        connect(thumbSpeed_,&QSlider::valueChanged,this,[this,percent](int value){
+            percent->setText(QString::number(value)+"%");
+            if(loading_)return;
+            draft_=replaceGlobalBinding(draft_,"thumb.speed",QString::number(value));
+            const QSignalBlocker block(advanced_);advanced_->setPlainText(draft_);
+            updatePointerSummary();scheduleSave();
+        });
         smartShift_ = new QSpinBox(group);
         smartShift_->setRange(0, 50);
         smartShift_->setKeyboardTracking(false);
@@ -997,7 +1051,8 @@ private:
         layout->addWidget(group);
 
         layout->addStretch();
-        pointerCanvas_->selected=[this,drawer,title,form,dpiRow](int index){
+        pointerCanvas_->selected=[this,drawer,title,form,dpiRow,speedRow](int index){
+            form->setRowVisible(speedRow,index==2);
             pointerCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("滚轮"),QStringLiteral("指针速度"),QStringLiteral("拇指滚轮")}[index]);
             form->setRowVisible(dpiRow,index==1);form->setRowVisible(smartShift_,index==0);
             for(auto it=checks_.cbegin();it!=checks_.cend();++it)form->setRowVisible(it.value(),it.key()=="thumb-invert"?index==2:index==0);
@@ -1041,7 +1096,15 @@ private:
         auto* section=new QLabel(QStringLiteral("推荐"));
         section->setStyleSheet("font-size:17px;font-weight:600;padding:10px 0;");
         drawerLayout->addWidget(section);
+        auto* filter=new QLineEdit;filter->setPlaceholderText(QStringLiteral("搜索动作或快捷键"));
+        filter->setClearButtonEnabled(true);filter->setObjectName("filterActions");drawerLayout->addWidget(filter);
         auto* choices=new QListWidget;
+        connect(filter,&QLineEdit::textChanged,this,[choices](const QString& query){
+            for(int i=0;i<choices->count();++i){
+                auto* row=choices->item(i);
+                row->setHidden(!(row->text()+" "+row->toolTip()).contains(query.trimmed(),Qt::CaseInsensitive));
+            }
+        });
         choices->setObjectName("actionChoices");
         choices->setStyleSheet("QListWidget{background:transparent;border:0;outline:0;} QListWidget::item{height:38px;padding-left:12px;border-radius:6px;} QListWidget::item:hover{background:#252525;} QListWidget::item:selected{background:#143431;color:#00dfce;}");
         drawerLayout->addWidget(choices,1);
@@ -1101,7 +1164,8 @@ private:
         auto* more=footer("bindingMore","其他动作        ›");
         auto* custom=footer("bindingCustom","自定义快捷键        ›");
         const QStringList prefixes{"0052","00c4","thumb.","0056","0053","00c3"};
-        auto render=[this,choices,section,scroll,more,custom,smart,prefixes](int index,int mode){
+        auto render=[this,choices,section,scroll,more,custom,smart,prefixes,filter](int index,int mode){
+            filter->clear();filter->setVisible(mode==1);
             const bool wheel=index==2,gesture=index==5,editing=mode==2;
             const QStringList keys=wheel?QStringList{"thumb.left","thumb.right"}:
                 gesture && mode==0?gestureKeys():QStringList{prefixes[index]};
@@ -1110,7 +1174,7 @@ private:
             more->setVisible(!wheel && !editing);more->setText(mode==1?"返回推荐        ‹":"其他动作        ›");
             smart->setVisible(!editing);
             custom->setText(editing?"返回推荐        ‹":wheel?"自定义左右动作        ›":gesture?"自定义手势        ›":"自定义快捷键        ›");
-            section->setText(editing?"自定义":mode==1?"其他动作":gesture?"手势预设":"推荐");
+            section->setText(editing?"自定义":mode==1?(gesture?"单击动作":"其他动作"):gesture?"手势预设":"推荐");
             if(editing)return;
             auto entries=globalBindings(draft_);
             const auto overrides=globalBindings(draft_,profile_->currentData().toString());
@@ -1181,10 +1245,13 @@ private:
 
     QWidget* smartPage() {
         auto* page = new QWidget;
-        auto* layout = new QVBoxLayout(page);
-        layout->setContentsMargins(64,24,64,24);layout->setSpacing(20);
-        auto* title=new QLabel(QStringLiteral("创建 Smart Actions"));title->setStyleSheet("font-size:30px;font-weight:600;");layout->addWidget(title);
-        auto* when=new QLabel(QStringLiteral("如果…"));when->setStyleSheet("font-size:22px;");layout->addWidget(when);
+        auto* center=new QHBoxLayout(page);
+        auto* editor=new QWidget(page);editor->setMaximumWidth(500);
+        editor->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        center->addStretch();center->addWidget(editor,3);center->addStretch();
+        auto* layout = new QVBoxLayout(editor);
+        layout->setContentsMargins(0,12,0,12);layout->setSpacing(8);
+        auto* when=new QLabel(QStringLiteral("如果…"));when->setStyleSheet("font-size:20px;font-weight:700;padding:10px 20px;");layout->addWidget(when);
         auto* form = new QFormLayout;
         smartForm_ = form;
         trigger_ = new QComboBox(page); trigger_->setObjectName(QStringLiteral("smartTrigger"));
@@ -1201,22 +1268,31 @@ private:
         form->addRow(QStringLiteral("快捷键"), hotkey_);
         form->setRowVisible(hotkey_, false);
         layout->addLayout(form);
-        auto* then=new QLabel(QStringLiteral("那么…"));then->setStyleSheet("font-size:22px;");layout->addWidget(then);
-        steps_ = new QTableWidget(0, 2, page); steps_->setObjectName(QStringLiteral("smartSteps"));
-        steps_->setShowGrid(false);steps_->setFrameShape(QFrame::NoFrame);steps_->verticalHeader()->hide();steps_->horizontalHeader()->hide();
-        steps_->setStyleSheet("QTableWidget{background:#1a1a1a;border:0;}QTableWidget QLineEdit,QTableWidget QComboBox{background:#101010;border:0;border-radius:8px;padding:14px;}");
+        auto* then=new QLabel(QStringLiteral("那么…"));then->setStyleSheet("font-size:20px;font-weight:700;padding:10px 20px;");layout->addWidget(then);
+        steps_ = new QTableWidget(0, 3, page); steps_->setObjectName(QStringLiteral("smartSteps"));
+        auto* numbers=new StepNumbers(steps_);steps_->setVerticalHeader(numbers);
+        numbers->reorder=[this](int from,int to){
+            steps_->selectRow(from);
+            const int direction=to>from?1:-1;
+            for(int i=from;i!=to;i+=direction)moveStep(direction);
+        };
+        steps_->setShowGrid(false);steps_->setFrameShape(QFrame::NoFrame);steps_->horizontalHeader()->hide();
+        steps_->setStyleSheet("QTableWidget{background:#101010;border:1px solid #343434;border-radius:8px;selection-background-color:#163531;} QHeaderView{background:#101010;} QTableWidget QLineEdit,QTableWidget QComboBox{background:#101010;border:1px solid transparent;border-radius:6px;padding:8px;} QTableWidget QLineEdit:focus,QTableWidget QComboBox:focus{border-color:#00d8c6;} QTableWidget QPushButton{background:transparent;border:0;font-size:20px;} QTableWidget QPushButton:hover{color:#00d8c6;}");
         steps_->setHorizontalHeaderLabels({QStringLiteral("Then"), QStringLiteral("Value")});
         steps_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
         steps_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        steps_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Fixed);steps_->setColumnWidth(2,55);
         steps_->setSelectionBehavior(QAbstractItemView::SelectRows);
         layout->addWidget(steps_, 1);
         auto* buttons = new QHBoxLayout;
         auto* add = new QPushButton(QStringLiteral("＋ 添加操作"), page); add->setObjectName(QStringLiteral("addStep"));
-        auto* remove = new QPushButton(QStringLiteral("移除"), page); remove->setObjectName(QStringLiteral("removeStep"));
         auto* up = new QPushButton(QStringLiteral("上移"), page); up->setObjectName(QStringLiteral("stepUp"));
         auto* down = new QPushButton(QStringLiteral("下移"), page); down->setObjectName(QStringLiteral("stepDown"));
         auto* play = new QPushButton(QStringLiteral("试试看"), page); play->setObjectName(QStringLiteral("trySequence"));
-        for (auto* button : {add, remove, up, down, play}) buttons->addWidget(button);
+        add->setStyleSheet("text-align:left;padding:14px 20px;background:#101010;border:1px solid #343434;border-radius:8px;");
+        layout->addWidget(add);
+        play->setStyleSheet("background:#00d8c6;color:#101010;border-radius:8px;padding:12px 28px;");
+        buttons->addWidget(up);buttons->addWidget(down);buttons->addStretch();buttons->addWidget(play);
         layout->addLayout(buttons);
         auto* help = new QLabel(QStringLiteral("更改自动保存并生效。"), page);
         help->setWordWrap(true); layout->addWidget(help);
@@ -1224,9 +1300,6 @@ private:
         connect(hotkey_, &QKeySequenceEdit::keySequenceChanged, this, [this] { if (!loading_) loadSmart(); });
         connect(add, &QPushButton::clicked, this, [this] {
             addStep(QStringLiteral("Wait"), QStringLiteral("100")); steps_->selectRow(steps_->rowCount()-1); updateSmart();
-        });
-        connect(remove, &QPushButton::clicked, this, [this] {
-            if (steps_->currentRow() >= 0) { steps_->removeRow(steps_->currentRow()); updateSmart(); }
         });
         connect(up, &QPushButton::clicked, this, [this] { moveStep(-1); });
         connect(down, &QPushButton::clicked, this, [this] { moveStep(1); });
@@ -1243,7 +1316,15 @@ private:
         choice->setCurrentIndex(choice->findData(type)); steps_->setCellWidget(row, 0, choice);
         auto* input = new QLineEdit(type==QStringLiteral("Built-in")?builtInNames().value(value,value):value, steps_); steps_->setCellWidget(row, 1, input);
         input->setPlaceholderText(type == QStringLiteral("Wait") ? QStringLiteral("毫秒，例如 400") : QStringLiteral("操作内容"));
-        steps_->setRowHeight(row, 66);
+        steps_->setRowHeight(row, 56);
+        auto* remove=new QPushButton(QStringLiteral("×"),steps_);
+        remove->setAccessibleName(QStringLiteral("移除此操作"));remove->setToolTip(remove->accessibleName());
+        steps_->setCellWidget(row,2,remove);
+        connect(remove,&QPushButton::clicked,this,[this,remove]{
+            for(int i=0;i<steps_->rowCount();++i)if(steps_->cellWidget(i,2)==remove){
+                steps_->removeRow(i);updateSmart();break;
+            }
+        });
         connect(input, &QLineEdit::textEdited, this, [this] { updateSmart(); });
         connect(choice, &QComboBox::currentIndexChanged, this, [this, input,choice](int) {
             const auto type=choice->currentData().toString();
@@ -1393,6 +1474,7 @@ private:
             if (profile_->findData(name) < 0) profile_->addItem(name, name);
         }
         auto entries = globalBindings(text);
+        thumbSpeed_->setValue(entries.value("thumb.speed","100").toInt());
         const auto overrides = globalBindings(text, profile_->currentData().toString());
         for (auto it = overrides.cbegin(); it != overrides.cend(); ++it) entries[it.key()] = it.value();
         for (auto it = bindings_.cbegin(); it != bindings_.cend(); ++it){
@@ -1578,7 +1660,7 @@ private:
     QTabWidget* pages_{};
     loo_ui::DeviceCanvas *buttonCanvas_{},*pointerCanvas_{};
     QSpinBox *dpi_{}, *smartShift_{};
-    QSlider* slider_{};
+    QSlider *slider_{},*thumbSpeed_{};
     QPlainTextEdit* advanced_{};
     QPushButton *start_{}, *stop_{};
     QComboBox *profile_{}, *trigger_{};
@@ -1994,6 +2076,11 @@ int interactionTests() {
     if(!pick("复制") || !await([&]{return globalBindings(readFile(path),testProfile).value("0053")=="Ctrl+C";}))return 86;
     QTest::mouseClick(window.findChild<QPushButton*>("bindingMore"),Qt::LeftButton);
     if(actions->count()<15)return 87;
+    auto* filter=window.findChild<QLineEdit*>("filterActions");
+    QTest::keyClicks(filter,"Ctrl+Tab");
+    int visibleRows=0;
+    for(int i=0;i<actions->count();++i)if(!actions->item(i)->isHidden())++visibleRows;
+    if(visibleRows!=1)return 88;
     QTest::mouseClick(window.findChild<QPushButton*>("bindingCustom"),Qt::LeftButton);
     auto* mapping = window.findChild<QComboBox*>(QStringLiteral("binding_0053"));
     QTest::mouseClick(mapping->lineEdit(), Qt::LeftButton);
@@ -2007,6 +2094,12 @@ int interactionTests() {
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav0")),Qt::LeftButton);
     QTest::mouseClick(tabs->widget(0)->findChild<QPushButton*>(QStringLiteral("hotspot_1")),Qt::LeftButton);
     if (!screenshot(window,QStringLiteral("linux-pointer-sidebar.png")))return 31;
+    QTest::mouseClick(tabs->widget(0)->findChild<QPushButton*>("hotspot_2"),Qt::LeftButton);
+    auto* speed=window.findChild<QSlider*>("thumbSpeed");
+    if(!speed->isVisible())return 89;
+    QTest::keyClick(speed,Qt::Key_End);
+    if(!await([&]{return globalBindings(readFile(path)).value("thumb.speed")=="200";}))return 90;
+    if(!screenshot(window,"linux-thumb-speed.png"))return 91;
     auto* home=window.findChild<QPushButton*>(QStringLiteral("homeNavigation"));
     if(!home || !home->isVisible())return 32;
     QTest::mouseClick(home,Qt::LeftButton);
@@ -2020,6 +2113,21 @@ int interactionTests() {
     QTest::mouseClick(value, Qt::LeftButton); QTest::keyClick(value, Qt::Key_A, Qt::ControlModifier); QTest::keyClicks(value, "240");
     if (!await([&] { return globalBindings(readFile(path), testProfile).value(QStringLiteral("0052")).endsWith(QStringLiteral("Wait(240)")); })) return 16;
     if (!screenshot(window, QStringLiteral("linux-smart-actions.png"))) return 27;
+    auto* handle=steps->verticalHeader()->viewport();
+    auto dragStep=[&](int from,int to){
+        const QPoint start(28,steps->rowViewportPosition(from)+24),end(28,steps->rowViewportPosition(to)+24);
+        QTest::mousePress(handle,Qt::LeftButton,Qt::NoModifier,start);
+        QTest::qWait(75);
+        QTest::mouseMove(handle,end);
+        QTest::mouseRelease(handle,Qt::LeftButton,Qt::NoModifier,end);
+    };
+    const auto beforeDrag=globalBindings(readFile(path),testProfile).value("0052");
+    if(steps->rowCount()<2)return 92;
+    dragStep(steps->rowCount()-1,0);
+    if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052").startsWith("Wait(240);");}))return 93;
+    dragStep(0,steps->rowCount()-1);
+    if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052")==beforeDrag;}))return 94;
+    value->setFocus();
     const auto valid = readFile(path);
     QTest::keyClick(value, Qt::Key_A, Qt::ControlModifier); QTest::keyClicks(value, "not-a-number");
     auto* status = window.findChild<QLabel*>(QStringLiteral("statusMessage"));
