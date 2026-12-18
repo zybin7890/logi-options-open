@@ -229,6 +229,20 @@ protected:
 private:QVariantAnimation animation_;qreal position_{};
 };
 
+// Only the embedded editors own text input. On KWin a selection change can
+// deliver a preedit reset to the table, which would reopen the current cell
+// and recursively move focus between the view and its editor.
+class StepTable final : public QTableWidget {
+public:
+    explicit StepTable(QWidget* parent):QTableWidget(0,3,parent) {
+        setEditTriggers(QAbstractItemView::NoEditTriggers);
+        setAttribute(Qt::WA_InputMethodEnabled,false);
+        viewport()->setAttribute(Qt::WA_InputMethodEnabled,false);
+    }
+protected:
+    void inputMethodEvent(QInputMethodEvent* event)override {event->ignore();}
+};
+
 class StepNumbers final : public QHeaderView {
     int source_=-1,over_=-1;
     QElapsedTimer pressed_;
@@ -1454,7 +1468,7 @@ private:
         });
         connect(smartStack_,&QStackedWidget::currentChanged,this,[this]{recipeButton_->hide();pendingRecipe_.clear();});
         auto* then=new QLabel(QStringLiteral("那么…"));then->setStyleSheet("font-size:20px;font-weight:700;padding:10px 20px;");layout->addWidget(then);
-        steps_ = new QTableWidget(0, 3, page); steps_->setObjectName(QStringLiteral("smartSteps"));
+        steps_ = new StepTable(page); steps_->setObjectName(QStringLiteral("smartSteps"));
         auto* numbers=new StepNumbers(steps_);steps_->setVerticalHeader(numbers);
         numbers->reorder=[this](int from,int to){
             steps_->selectRow(from);

@@ -81,7 +81,7 @@ jobs:
           if [ '${{ matrix.desktop }}' = gnome ]; then
             sudo apt-get install -y --no-install-recommends gnome-shell gjs
           else
-            sudo apt-get install -y --no-install-recommends gdb kwin-wayland kwin-wayland-backend-virtual plasma-workspace libkf5globalaccel-bin qtwayland5
+            sudo apt-get install -y --no-install-recommends kwin-wayland kwin-wayland-backend-virtual plasma-workspace libkf5globalaccel-bin qtwayland5
             command -v klipper
           fi
           python3 -m pip install 'cmake>=4.1,<4.2'
