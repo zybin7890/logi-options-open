@@ -212,7 +212,9 @@ public:
         animation_.setDuration(140);
         connect(&animation_,&QVariantAnimation::valueChanged,this,[this](const QVariant& v){position_=v.toReal();update();});
         connect(this,&QCheckBox::toggled,this,[this](bool checked){
-            animation_.stop();animation_.setStartValue(position_);animation_.setEndValue(checked?1.:0.);animation_.start();
+            animation_.stop();
+            if(!isVisible()){position_=checked?1.:0.;update();return;}
+            animation_.setStartValue(position_);animation_.setEndValue(checked?1.:0.);animation_.start();
         });
     }
 protected:
@@ -738,7 +740,7 @@ public:
             "QTabBar::tab{padding:12px 20px;}QTabBar::tab:selected{color:#00d4c1;}"
             "QSlider::groove:horizontal{height:4px;background:#4a4a4a;border-radius:2px;}"
             "QSlider::sub-page:horizontal{background:#00cbbd;border-radius:2px;}"
-            "QSlider::handle:horizontal{background:#1a1a1a;border:2px solid #00cbbd;width:16px;height:16px;margin:-7px 0;border-radius:10px;}"
+            "QSlider::handle:horizontal{background:#111;border:4px solid #00d8c6;width:8px;margin:-6px 0;border-radius:8px;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:0;}QScrollBar::handle:vertical{background:#4a4a4a;border-radius:3px;min-height:24px;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"));
 
@@ -1317,6 +1319,30 @@ private:
         return loo_ui::platform::actionShortcut(key);
     }
 
+    // Store presentation metadata in ignored lines so the existing backup,
+    // sync and reload paths keep it together with the trigger it describes.
+    static QString smartPrefix(QString section,QString key){
+        const auto id=(section.toLower()+QChar(0)+key.toLower()).toUtf8().toBase64(QByteArray::Base64UrlEncoding);
+        return "# UI smart."+QString::fromLatin1(id)+" ";
+    }
+    QJsonObject smartInfo(QString section,QString key)const{
+        const auto prefix=smartPrefix(section,key);
+        for(const auto& line:draft_.split('\n'))if(line.startsWith(prefix))
+            return QJsonDocument::fromJson(line.mid(prefix.size()).toUtf8()).object();
+        return {};
+    }
+    void saveSmartInfo(){
+        if(loading_ || smartKey().isEmpty())return;
+        const auto prefix=smartPrefix(smartSection(),smartKey());
+        auto lines=draft_.split('\n');
+        lines.removeIf([&](const QString& line){return line.startsWith(prefix);});
+        if(!smartName_->text().isEmpty() || !smartTag_->text().isEmpty()){
+            const QJsonObject info{{"name",smartName_->text()},{"tag",smartTag_->text()}};
+            lines.prepend(prefix+QString::fromUtf8(QJsonDocument(info).toJson(QJsonDocument::Compact)));
+        }
+        draft_=lines.join('\n');
+        const QSignalBlocker block(advanced_);advanced_->setPlainText(draft_);scheduleSave();
+    }
     void openSmartEditor(bool fromButton=false){
         smartTools_->hide();
         smartFromButton_=fromButton;
@@ -1417,7 +1443,12 @@ private:
                     for(int i=0;i<trigger_->count();++i){
                         const auto value=entries.value(trigger_->itemData(i).toString());
                         if(value.isEmpty()||value=="None")continue;
-                        card(profile_->itemText(p)+" · "+trigger_->itemText(i),builtInNames().value(value,value),
+                        const auto meta=smartInfo(profile_->itemData(p).toString(),trigger_->itemData(i).toString());
+                        const auto title=meta.value("name").toString().trimmed();
+                        const auto tag=meta.value("tag").toString().trimmed();
+                        const auto origin=profile_->itemText(p)+" · "+trigger_->itemText(i);
+                        card(title.isEmpty()?origin:title,(title.isEmpty()?QString():origin+"\n")+
+                            (tag.isEmpty()?QString():tag+" · ")+builtInNames().value(value,value),
                             [this,p,i]{profile_->setCurrentIndex(p);trigger_->setCurrentIndex(i);openSmartEditor();});
                     }
                 }
@@ -1441,6 +1472,14 @@ private:
         center->addStretch();center->addWidget(editor,3);center->addStretch();
         auto* layout = new QVBoxLayout(editor);
         layout->setContentsMargins(0,12,0,12);layout->setSpacing(8);
+        layout->addStretch(1);
+        auto* meta=new QHBoxLayout;
+        smartName_=new QLineEdit;smartName_->setObjectName("smartName");smartName_->setMaxLength(60);
+        smartTag_=new QLineEdit;smartTag_->setObjectName("smartTag");smartTag_->setMaxLength(40);
+        meta->addWidget(new QLabel("名称"));meta->addWidget(smartName_,3);
+        meta->addSpacing(16);meta->addWidget(new QLabel("标签"));meta->addWidget(smartTag_,2);
+        layout->addLayout(meta);layout->addSpacing(14);
+        for(auto* field:{smartName_,smartTag_})connect(field,&QLineEdit::textEdited,this,[this]{saveSmartInfo();});
         auto* when=new QLabel(QStringLiteral("如果…"));when->setStyleSheet("font-size:20px;font-weight:700;padding:10px 20px;");layout->addWidget(when);
         auto* form = new QFormLayout;
         smartForm_ = form;
@@ -1482,7 +1521,7 @@ private:
         steps_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
         steps_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Fixed);steps_->setColumnWidth(2,55);
         steps_->setSelectionBehavior(QAbstractItemView::SelectRows);
-        layout->addWidget(steps_, 1);
+        layout->addWidget(steps_, 4);
         auto fitSteps=[this]{steps_->setMaximumHeight(2+56*std::clamp(steps_->rowCount(),1,6));};
         connect(steps_->model(),&QAbstractItemModel::rowsInserted,this,fitSteps);
         connect(steps_->model(),&QAbstractItemModel::rowsRemoved,this,fitSteps);
@@ -1499,7 +1538,7 @@ private:
         layout->addLayout(buttons);
         auto* help = new QLabel(QStringLiteral("更改自动保存并生效。"), page);
         help->setWordWrap(true); layout->addWidget(help);
-        layout->addStretch();
+        layout->addStretch(1);
         connect(trigger_, &QComboBox::currentIndexChanged, this, [this] { if (!loading_) loadSmart(); });
         connect(hotkey_, &QKeySequenceEdit::keySequenceChanged, this, [this] { if (!loading_) loadSmart(); });
         connect(add, &QPushButton::clicked, this, [this] {
@@ -1560,6 +1599,9 @@ private:
 
     void loadSmart() {
         const bool previous = loading_; loading_ = true;
+        const auto info=smartInfo(smartSection(),smartKey());
+        smartName_->setText(info.value("name").toString());
+        smartTag_->setText(info.value("tag").toString());
         hotkey_->setEnabled(trigger_->currentData().toString() == QStringLiteral("hotkey"));
         smartForm_->setRowVisible(hotkey_, hotkey_->isEnabled());
         auto entries = globalBindings(draft_, smartSection());
@@ -1878,6 +1920,7 @@ private:
     QLineEdit* profileName_{};
     QKeySequenceEdit* hotkey_{};
     QFormLayout* smartForm_{};
+    QLineEdit *smartName_{},*smartTag_{};
     QStackedWidget* smartStack_{};
     QWidget* smartTools_{};
     QPushButton* recipeButton_{};
@@ -2334,6 +2377,15 @@ int interactionTests() {
     if(!screenshot(window,"linux-smart-manage.png"))return 99;
     QTest::mouseClick(window.findChild<QPushButton*>("createSmart"),Qt::LeftButton);
     if(!await([&]{return tabs->currentIndex()==2 && window.findChild<QPushButton*>(QStringLiteral("addStep"))->isVisible();}))return 34;
+    auto* nameField=window.findChild<QLineEdit*>("smartName");
+    auto* tagField=window.findChild<QLineEdit*>("smartTag");
+    QTest::keyClicks(nameField,"Focus");QTest::keyClicks(tagField,"Work");
+    if(!await([&]{const auto data=readFile(path);return data.contains("Focus") && data.contains("Work");}))return 102;
+    auto* trigger=window.findChild<QComboBox*>("smartTrigger");
+    trigger->setCurrentIndex(1);
+    if(!nameField->text().isEmpty() || !tagField->text().isEmpty())return 103;
+    trigger->setCurrentIndex(0);
+    if(nameField->text()!="Focus" || tagField->text()!="Work")return 104;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("addStep")), Qt::LeftButton);
     auto* steps = window.findChild<QTableWidget*>(QStringLiteral("smartSteps"));
     auto* value = static_cast<QLineEdit*>(steps->cellWidget(steps->rowCount()-1, 1));
