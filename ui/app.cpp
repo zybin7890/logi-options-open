@@ -1,5 +1,7 @@
 #include "../first_run.hpp"
 #include "../configuration_backup.hpp"
+#include "../windows-native/native_smartshift.hpp"
+#include <QRadioButton>
 #include "ring_ui.hpp"
 #include "device_canvas.hpp"
 #include "platform.hpp"
@@ -398,6 +400,7 @@ public:
         header->addWidget(settingsShortcut);
         for(auto* button:{smart,ring,settingsShortcut}){button->setProperty("iconButton",true);button->setFixedSize(44,44);button->setIconSize(QSize(28,28));}
         profileHost_=new QWidget;profileBar_=new QHBoxLayout(profileHost_);profileBar_->setContentsMargins(0,0,0,0);profileBar_->setSpacing(8);header->addWidget(profileHost_);
+        smartTools_=new QWidget;smartTools_->hide();header->addWidget(smartTools_);
         headerInset_=new QWidget;headerInset_->setFixedWidth(0);header->addWidget(headerInset_);
         layout->addWidget(headerWidget);
         device_ = new QLabel(QStringLiteral("设备未连接"), central);
@@ -638,13 +641,14 @@ public:
         }
         navigation->addStretch();
         connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut](int index){
+            smartTools_->setVisible(index==2 && smartStack_->currentIndex()==0);
             if(auto* button=navGroup->button(index))button->setChecked(true);
             const bool editing=(index==0 && pointerCanvas_->selectedIndex()>=0)||(index==1 && buttonCanvas_->selectedIndex()>=0);
             navigationWidget->setVisible(index!=8 && index!=2 && index!=3 && !editing);
             const auto hour=QTime::currentTime().hour();
             heading->setText(index==8?(hour<11?QStringLiteral("早上好"):hour<18?QStringLiteral("下午好"):QStringLiteral("晚上好")):index==2?QStringLiteral("Smart Actions"):index==3?QStringLiteral("Actions Ring"):QStringLiteral("MX Master 3S"));
             heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);refresh->setVisible(index==8);settingsShortcut->setVisible(index==8);
-            headerInset_->setFixedWidth(editing?352:0);
+            headerInset_->setFixedWidth(editing?drawerWidth():0);
             profileEditor_->hide();rebuildProfiles();
         });
         connect(smart,&QPushButton::clicked,this,[this,tabs]{tabs->setCurrentIndex(2);showSmartLibrary();});
@@ -797,8 +801,12 @@ public:
             if (found != dpiChoices_.end()) slider_->setValue(static_cast<int>(found - dpiChoices_.begin()));
         }
         const auto shift = settings.value(QStringLiteral("smartshift"));
-        smartShift_->setEnabled(shift.isDouble());
-        if (shift.isDouble()) smartShift_->setValue(shift.toInt());
+        shiftToggle_->setEnabled(shift.isDouble());
+        shiftToggle_->setChecked(shift.toInt()>0);
+        shiftControl_->setVisible(shift.toInt()>0);
+        if(shift.toInt()>0)smartShift_->setValue(static_cast<int>(native_smartshift::display(shift.toInt(),savedSensitivity_)));
+        direction_->setEnabled(settings.value("invert").isDouble());
+        if(direction_->isEnabled())(settings.value("invert").toInt()?inverted_:standard_)->setChecked(true);
         for (auto it = checks_.cbegin(); it != checks_.cend(); ++it) {
             const auto value = settings.value(it.key());
             it.value()->setEnabled(value.isDouble());
@@ -828,7 +836,7 @@ public:
     }
 
     bool fixtureStateCorrect() const {
-        return dpi_->value() == 1600 && smartShift_->value() == 25 &&
+        return dpi_->value() == 1600 && shiftToggle_->isChecked() && smartShift_->value() == int(native_smartshift::percent(25)) &&
             checks_.value(QStringLiteral("hires"))->isChecked() &&
             !checks_.value(QStringLiteral("thumb-invert"))->isEnabled();
     }
@@ -1000,6 +1008,17 @@ private:
         }
         rebuildProfiles();
     }
+    int drawerWidth() const {return std::clamp(width()/3,352,600);}
+    void resizeEvent(QResizeEvent* event)override {
+        QMainWindow::resizeEvent(event);
+        if(!headerInset_)return;
+        if(headerInset_->width()>0 && !headerInset_->isHidden()) {
+            const bool editing=pages_ && ((pages_->currentIndex()==0 && pointerCanvas_ && pointerCanvas_->selectedIndex()>=0) ||
+                (pages_->currentIndex()==1 && buttonCanvas_ && buttonCanvas_->selectedIndex()>=0));
+            if(editing)headerInset_->setFixedWidth(drawerWidth());
+        }
+        for(auto* panel:findChildren<QWidget*>("drawer"))panel->setFixedWidth(drawerWidth());
+    }
     QWidget* settingsPage() {
         auto* page = new QWidget;
         auto* body=new QHBoxLayout(page);body->setContentsMargins(0,0,0,0);body->setSpacing(0);
@@ -1039,16 +1058,20 @@ private:
             const QSignalBlocker block(advanced_);advanced_->setPlainText(draft_);
             updatePointerSummary();scheduleSave();
         });
-        smartShift_ = new QSpinBox(group);
-        smartShift_->setRange(0, 50);
-        smartShift_->setKeyboardTracking(false);
-        smartShift_->setSpecialValueText(QStringLiteral("关闭"));
-        smartShift_->setEnabled(false);
-        form->addRow(QStringLiteral("SmartShift 灵敏度"), smartShift_);
+        direction_=new QWidget(group);
+        auto* directions=new QVBoxLayout(direction_);directions->setContentsMargins(0,0,0,0);
+        directions->addWidget(new QLabel("滚动方向"));
+        inverted_=new QRadioButton("已反转",direction_);standard_=new QRadioButton("标准",direction_);
+        for(auto* radio:{inverted_,standard_}){
+            radio->setStyleSheet("QRadioButton{padding:5px 0;spacing:12px;}QRadioButton::indicator{background:#333;width:18px;height:18px;border-radius:9px;}QRadioButton::indicator:checked{background:#111;border:5px solid #00d8c6;width:8px;height:8px;}");
+            directions->addWidget(radio);
+        }
+        direction_->setEnabled(false);form->addRow(direction_);
+        connect(inverted_,&QRadioButton::clicked,this,[this]{setSetting("invert",1);});
+        connect(standard_,&QRadioButton::clicked,this,[this]{setSetting("invert",0);});
         for (const auto& pair : QList<QPair<QString, QString>>{
                  {QStringLiteral("ratchet"), QStringLiteral("逐行模式")},
                  {QStringLiteral("hires"), QStringLiteral("高分辨率滚动")},
-                 {QStringLiteral("invert"), QStringLiteral("反转滚动方向")},
                  {QStringLiteral("thumb-invert"), QStringLiteral("反转拇指滚轮")}}) {
             auto* check = new Toggle(pair.second, group);
             check->setEnabled(false);
@@ -1056,6 +1079,28 @@ private:
             form->addRow(check);
             connect(check, &QCheckBox::toggled, this, [this, key = pair.first](bool value) { setSetting(key, value ? 1 : 0); });
         }
+        auto* shiftBox=new QWidget(group);auto* shiftLayout=new QVBoxLayout(shiftBox);
+        shiftLayout->setContentsMargins(0,0,0,0);
+        shiftToggle_=new Toggle("SmartShift",shiftBox);shiftToggle_->setEnabled(false);shiftLayout->addWidget(shiftToggle_);
+        auto* hint=new QLabel("快速滚动时，自动将滚轮从逐行滚动切换为疾速滚动。");hint->setWordWrap(true);shiftLayout->addWidget(hint);
+        shiftControl_=new QWidget;auto* scale=new QVBoxLayout(shiftControl_);scale->setContentsMargins(0,10,0,0);
+        auto* scaleHeader=new QHBoxLayout;scaleHeader->addWidget(new QLabel("灵敏度值"));scaleHeader->addStretch();
+        auto* sensitivity=new QLabel("83%");sensitivity->setStyleSheet("color:#00d8c6;font-weight:600;");
+        scaleHeader->addWidget(sensitivity);scale->addLayout(scaleHeader);
+        smartShift_=new QSlider(Qt::Horizontal);smartShift_->setObjectName("shiftSensitivity");
+        smartShift_->setRange(0,100);smartShift_->setValue(83);smartShift_->setMinimumHeight(30);
+        smartShift_->setTracking(false);scale->addWidget(smartShift_);shiftLayout->addWidget(shiftControl_);
+        shiftControl_->hide();form->addRow(shiftBox);
+        connect(shiftToggle_,&QCheckBox::toggled,this,[this](bool enabled){
+            shiftControl_->setVisible(enabled);
+            if(!loading_)setSetting("smartshift",enabled?int(native_smartshift::threshold(smartShift_->value())):0);
+        });
+        connect(smartShift_,&QSlider::sliderMoved,this,[sensitivity](int value){sensitivity->setText(QString::number(value)+"%");});
+        connect(smartShift_,&QSlider::valueChanged,this,[this,sensitivity](int value){
+            sensitivity->setText(QString::number(value)+"%");
+            if(loading_)return;
+            savedSensitivity_=value;setSetting("smartshift",int(native_smartshift::threshold(value)));
+        });
         connect(slider_, &QSlider::valueChanged, this, [this](int index) {
             if (loading_ || index < 0 || index >= dpiChoices_.size()) return;
             const QSignalBlocker block(dpi_);
@@ -1063,16 +1108,15 @@ private:
             setSetting(QStringLiteral("dpi"), dpiChoices_[index]);
         });
         connect(dpi_, &QSpinBox::valueChanged, this, [this](int value) { setSetting(QStringLiteral("dpi"), value); });
-        connect(smartShift_, &QSpinBox::valueChanged, this, [this](int value) { setSetting(QStringLiteral("smartshift"), value); });
         layout->addWidget(group);
 
         layout->addStretch();
-        pointerCanvas_->selected=[this,drawer,title,form,dpiRow,speedRow](int index){
+        pointerCanvas_->selected=[this,drawer,title,form,dpiRow,speedRow,shiftBox](int index){
             form->setRowVisible(speedRow,index==2);
             pointerCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("滚轮"),QStringLiteral("指针速度"),QStringLiteral("拇指滚轮")}[index]);
-            form->setRowVisible(dpiRow,index==1);form->setRowVisible(smartShift_,index==0);
+            form->setRowVisible(dpiRow,index==1);form->setRowVisible(shiftBox,index==0);form->setRowVisible(direction_,index==0);
             for(auto it=checks_.cbegin();it!=checks_.cend();++it)form->setRowVisible(it.value(),it.key()=="thumb-invert"?index==2:index==0);
-            navigation_->hide();heading_->hide();headerInset_->setFixedWidth(352);drawer->show();
+            navigation_->hide();heading_->hide();headerInset_->setFixedWidth(drawerWidth());drawer->setFixedWidth(drawerWidth());drawer->show();
         };
         connect(close,&QPushButton::clicked,this,[this,drawer]{drawer->hide();pointerCanvas_->setSelected(-1);navigation_->show();heading_->show();headerInset_->setFixedWidth(0);});drawer->hide();
         return page;
@@ -1242,7 +1286,7 @@ private:
             buttonCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("中键"),QStringLiteral("顶部按钮"),QStringLiteral("拇指滚轮"),QStringLiteral("前进"),QStringLiteral("后退"),QStringLiteral("手势")}[index]);
             render(index,0);
             for(auto it=bindings_.cbegin();it!=bindings_.cend();++it)form->setRowVisible(it.value(),it.key().startsWith(prefixes[index]));
-            navigation_->hide();heading_->hide();headerInset_->setFixedWidth(352);drawer->show();
+            navigation_->hide();heading_->hide();headerInset_->setFixedWidth(drawerWidth());drawer->setFixedWidth(drawerWidth());drawer->show();
         };
         connect(close,&QPushButton::clicked,this,[this,drawer]{drawer->hide();buttonCanvas_->setSelected(-1);navigation_->show();heading_->show();headerInset_->setFixedWidth(0);});drawer->hide();
         return outer;
@@ -1260,12 +1304,14 @@ private:
     }
 
     void openSmartEditor(bool fromButton=false){
+        smartTools_->hide();
         smartFromButton_=fromButton;
         smartStack_->setCurrentIndex(1);
         heading_->setText(QStringLiteral("编辑 Smart Actions"));
         loadSmart();rebuildProfiles();
     }
     void showSmartLibrary(){
+        smartTools_->show();
         smartFromButton_=false;smartStack_->setCurrentIndex(0);
         heading_->setText(QStringLiteral("Smart Actions"));
         rebuildProfiles();refreshSmartCards_();
@@ -1285,38 +1331,66 @@ private:
         row->addLayout(nav);row->addStretch(1);
         auto* area=new QWidget;area->setMaximumWidth(840);row->addWidget(area,6);row->addStretch(1);
         auto* content=new QVBoxLayout(area);content->setSpacing(18);
-        auto* bar=new QHBoxLayout;bar->addStretch();
+        auto* bar=new QHBoxLayout(smartTools_);bar->setContentsMargins(0,0,0,0);bar->setSpacing(18);
         auto* search=new QLineEdit;search->setPlaceholderText("搜索 Smart Actions");search->setClearButtonEnabled(true);
         search->setFixedWidth(270);search->setObjectName("smartSearch");bar->addWidget(search);
         auto* create=new QPushButton("＋ 创建");create->setObjectName("createSmart");
         create->setStyleSheet("background:#00d8c6;color:#101010;border:0;padding:12px 22px;font-weight:600;");
-        bar->addWidget(create);content->addLayout(bar);
-        auto* tip=new QLabel;tip->setWordWrap(true);
-        tip->setStyleSheet("background:#262626;border-radius:8px;padding:20px;font-size:15px;");
-        content->addWidget(tip);
+        bar->addWidget(create);
+        auto* banner=new QWidget;auto* note=new QHBoxLayout(banner);note->setContentsMargins(20,14,14,14);
+        auto* tip=new QLabel;tip->setWordWrap(true);tip->setTextFormat(Qt::PlainText);
+        banner->setStyleSheet("QWidget{background:#00dece;color:#101010;border:0;border-radius:8px;font-size:15px;}");
+        auto* dismiss=new QPushButton("×");dismiss->setFixedSize(32,32);dismiss->setAccessibleName("关闭提示");
+        note->addWidget(tip,1);note->addWidget(dismiss,0,Qt::AlignTop);banner->setMinimumHeight(88);
+        connect(dismiss,&QPushButton::clicked,banner,&QWidget::hide);
+        content->addWidget(banner);
+        auto* filters=new QHBoxLayout;
+        auto* categories=new QButtonGroup(library);
+        for(const auto& label:QStringList{"全部","生产力","开发者"}){
+            auto* tag=new QPushButton(label);tag->setCheckable(true);categories->addButton(tag);
+            tag->setChecked(label=="全部");
+            tag->setStyleSheet("QPushButton{padding:6px 14px;border:0;border-radius:5px;} QPushButton:checked{background:#00dece;color:#101010;}");
+            filters->addWidget(tag);
+        }
+        filters->addStretch();content->addLayout(filters);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
-        auto* grid=new QWidget;auto* cards=new QGridLayout(grid);cards->setSpacing(16);cards->setAlignment(Qt::AlignTop);
+        auto* grid=new QWidget;auto* cards=new QGridLayout(grid);cards->setSpacing(22);cards->setContentsMargins(0,0,0,0);cards->setAlignment(Qt::AlignTop);
+        for(int i=0;i<3;++i)cards->setColumnStretch(i,1);
         scroll->setWidget(grid);content->addWidget(scroll,1);
         connect(create,&QPushButton::clicked,this,[this]{
             trigger_->setCurrentIndex(0);openSmartEditor();heading_->setText("创建 Smart Actions");
         });
-        refreshSmartCards_=[this,cards,templates,search,tip]{
+        refreshSmartCards_=[this,cards,templates,search,tip,categories]{
             while(auto* item=cards->takeAt(0)){if(auto* w=item->widget()){w->hide();w->deleteLater();}delete item;}
             const bool browsing=templates->isChecked();
+            for(auto* tag:categories->buttons())tag->setVisible(browsing || tag->text()=="全部");
             tip->setText(browsing?"选择模板，查看操作顺序并选择触发器。添加到触发器后自动保存。":"选择已有映射，编辑它的触发器和操作。");
             int count=0;
             auto card=[&](QString title,QString subtitle,auto activate){
                 if(!(title+" "+subtitle).contains(search->text().trimmed(),Qt::CaseInsensitive))return;
-                auto* button=new QPushButton(title+"\n\n"+subtitle);button->setMinimumHeight(130);
+                auto* button=new QPushButton;button->setFixedHeight(212);
                 button->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);button->setToolTip(subtitle);
-                button->setStyleSheet("QPushButton{text-align:left;padding:18px;background:#242424;border:1px solid #303030;border-radius:10px;font-size:15px;}QPushButton:hover{border-color:#00d8c6;background:#292929;}");
+                button->setAccessibleName(title);button->setAccessibleDescription(subtitle);
+                button->setStyleSheet("QPushButton{background:#050505;border:1px solid #141414;border-radius:8px;}QPushButton:hover,QPushButton:focus{border-color:#00d8c6;}");
+                auto* body=new QVBoxLayout(button);body->setContentsMargins(18,18,18,18);
+                auto* mark=new QLabel;mark->setPixmap(glyph(browsing?"smart":"global").pixmap(24,24));
+                auto* name=new QLabel(title);auto* summary=new QLabel(subtitle);
+                for(auto* label:{mark,name,summary}){
+                    label->setAttribute(Qt::WA_TransparentForMouseEvents);label->setWordWrap(true);label->setTextFormat(Qt::PlainText);
+                    label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+                    label->setStyleSheet(label==name?"background:transparent;color:white;font-size:19px;font-weight:700;":"background:transparent;color:#c3c3c3;font-size:14px;");
+                }
+                body->addWidget(mark);body->addSpacing(16);body->addWidget(name);body->addStretch();body->addWidget(summary);
                 connect(button,&QPushButton::clicked,this,activate);
-                cards->addWidget(button,count/2,count%2);++count;
+                cards->addWidget(button,count/3,count%3);++count;
             };
             if(browsing){
                 for(const auto& recipe:QList<Preset>{{"复制并新建标签页",{"Ctrl+C","Ctrl+T","Wait(200)","Ctrl+V"}},
                         {"新建文档并粘贴",{"Ctrl+N","Wait(300)","Ctrl+V"}},{"全选并复制",{"Ctrl+A","Ctrl+C"}},
-                        {"保存并关闭标签页",{"Ctrl+S","Wait(300)","Ctrl+W"}}}){
+                        {"保存并关闭标签页",{"Ctrl+S","Wait(300)","Ctrl+W"}},{"打开命令面板",{"Ctrl+Shift+P"}},
+                        {"查找选中文本",{"Ctrl+C","Ctrl+F","Ctrl+V"}}}){
+                    const auto category=categories->checkedButton()->text();
+                    if(category!="全部" && (category=="开发者")!=(recipe.name=="打开命令面板" || recipe.name=="查找选中文本"))continue;
                     card(recipe.name,recipe.values.join("  ›  "),[this,recipe]{
                         openSmartEditor();pendingRecipe_=recipe.values.join(';');
                         recipeButton_->setText("添加模板 · "+recipe.name);recipeButton_->setToolTip(recipe.values.join("  ›  "));
@@ -1337,7 +1411,8 @@ private:
             if(!count)cards->addWidget(new QLabel("没有匹配的操作"),0,0);
         };
         connect(templates,&QPushButton::clicked,this,[this]{refreshSmartCards_();});
-        connect(manage,&QPushButton::clicked,this,[this]{refreshSmartCards_();});
+        connect(manage,&QPushButton::clicked,this,[this,categories]{categories->buttons().first()->setChecked(true);refreshSmartCards_();});
+        connect(categories,&QButtonGroup::buttonClicked,this,[this]{refreshSmartCards_();});
         connect(search,&QLineEdit::textChanged,this,[this]{refreshSmartCards_();});
         return library;
     }
@@ -1649,7 +1724,7 @@ private:
                 battery_->setText(QStringLiteral("电量 —"));
                 findChild<QLabel*>("homeBattery")->setText(QStringLiteral("设备未连接"));
                 thumbInvertSupported_ = false;
-                dpi_->setEnabled(false); slider_->setEnabled(false); smartShift_->setEnabled(false);
+                dpi_->setEnabled(false); slider_->setEnabled(false); shiftToggle_->setEnabled(false);shiftControl_->hide();direction_->setEnabled(false);
                 for (auto* check : checks_) check->setEnabled(false);
                 message(error.isEmpty() ? QStringLiteral("Invalid device status response.") : error, true);
 #ifdef Q_OS_LINUX
@@ -1775,7 +1850,12 @@ private:
     QLabel* heading_{};
     QTabWidget* pages_{};
     loo_ui::DeviceCanvas *buttonCanvas_{},*pointerCanvas_{};
-    QSpinBox *dpi_{}, *smartShift_{};
+    QSpinBox *dpi_{};
+    QSlider* smartShift_{};
+    QCheckBox* shiftToggle_{};
+    QWidget *direction_{},*shiftControl_{};
+    QRadioButton *standard_{},*inverted_{};
+    std::optional<unsigned> savedSensitivity_;
     QSlider *slider_{},*thumbSpeed_{};
     QLabel* dpiUnavailable_{};
     QPlainTextEdit* advanced_{};
@@ -1785,6 +1865,7 @@ private:
     QKeySequenceEdit* hotkey_{};
     QFormLayout* smartForm_{};
     QStackedWidget* smartStack_{};
+    QWidget* smartTools_{};
     QPushButton* recipeButton_{};
     QString pendingRecipe_;
     bool smartFromButton_{};
@@ -2223,6 +2304,11 @@ int interactionTests() {
     if(!await([&]{return globalBindings(readFile(path)).value("thumb.speed")=="200";}))return 90;
     if(tabs->widget(0)->findChild<QPushButton*>("hotspot_1")->accessibleDescription().contains("100 DPI"))return 95;
     if(!screenshot(window,"linux-thumb-speed.png"))return 91;
+    window.applyStatus(QJsonObject{{"device","MX Master 3S · 测试设备"},{"battery",80},{"dpi_choices",QJsonArray{800,1600,5000}},
+        {"settings",QJsonObject{{"dpi",5000},{"smartshift",12},{"ratchet",1},{"hires",0},{"invert",0},{"thumb-invert",0}}}});
+    QTest::mouseClick(tabs->widget(0)->findChild<QPushButton*>("hotspot_0"),Qt::LeftButton);
+    auto* sensitivity=window.findChild<QSlider*>("shiftSensitivity");
+    if(!sensitivity->isVisible() || sensitivity->value()!=82 || !screenshot(window,"linux-wheel-settings.png"))return 101;
     auto* home=window.findChild<QPushButton*>(QStringLiteral("homeNavigation"));
     if(!home || !home->isVisible())return 32;
     QTest::mouseClick(home,Qt::LeftButton);
