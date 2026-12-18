@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QAction>
 #include <QMenu>
+#include <QListWidget>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -866,10 +867,11 @@ private:
             }});
     }
     void updatePointerSummary(){
-        pointerCanvas_->setLabels({QStringLiteral("SmartShift: %1\n滚动方向：%2")
+        pointerCanvas_->setLabels({QStringLiteral("滚动方向：%2\n高分辨率：%3\nSmartShift：%1")
             .arg(smartShift_->value()?QStringLiteral("开启"):QStringLiteral("关闭"))
-            .arg(checks_.value("invert")->isChecked()?QStringLiteral("反向"):QStringLiteral("标准")),
-            QStringLiteral("%1 DPI").arg(dpi_->value()),
+            .arg(checks_.value("invert")->isChecked()?QStringLiteral("反向"):QStringLiteral("标准"))
+            .arg(checks_.value("hires")->isChecked()?QStringLiteral("开启"):QStringLiteral("关闭")),
+            QStringLiteral("速度：%1 DPI").arg(dpi_->value()),
             checks_.value("thumb-invert")->isChecked()?QStringLiteral("滚动方向：反向"):QStringLiteral("滚动方向：默认")});
     }
     QWidget* informationPage(const QString& title,const QString& detail) {
@@ -932,12 +934,14 @@ private:
                 return names.value(value,value);
             };
             const auto left=values.value("thumb.left"),right=values.value("thumb.right");
-            const auto wheel=left=="VolumeDown" && right=="VolumeUp"?QStringLiteral("音量升高/降低"):
-                left=="Ctrl+Shift+Tab" && right=="Ctrl+Tab"?QStringLiteral("切换标签页"):
-                caption(left)+QStringLiteral(" / ")+caption(right);
+            auto wheel=caption(left)+QStringLiteral(" / ")+caption(right);
+            for(const auto& preset:wheelPresets())
+                if(preset.values==QStringList{left,right})wheel=preset.name;
             const bool desktops=values.value("00c3.left")==loo_ui::platform::desktopNavigation(false) &&
                 values.value("00c3.right")==loo_ui::platform::desktopNavigation(true);
-            const auto gesture=desktops?QStringLiteral("手势 · 虚拟桌面"):caption(values.value("00c3"));
+            auto gesture=desktops?QStringLiteral("手势 · 虚拟桌面"):caption(values.value("00c3"));
+            for(const auto& preset:gesturePresets())
+                if(matchesPreset(values,gestureKeys(),preset.values))gesture=QStringLiteral("手势 · ")+preset.name;
             buttonCanvas_->setLabels({caption(values.value("0052")),caption(values.value("00c4")),wheel,
                 caption(values.value("0056")),caption(values.value("0053")),gesture});
         }
@@ -1003,6 +1007,30 @@ private:
         return page;
     }
 
+    struct Preset { QString name; QStringList values; };
+    static QStringList gestureKeys() {
+        return {"00c3","00c3.left","00c3.right","00c3.up","00c3.down"};
+    }
+    static QList<Preset> wheelPresets() {
+        using loo_ui::platform::desktopNavigation;
+        return {{"音量升高/降低",{"VolumeDown","VolumeUp"}},{"标签页导航",{"Ctrl+Shift+Tab","Ctrl+Tab"}},
+                {"水平滚动",{"ScrollLeft","ScrollRight"}},{"缩放",{"ZoomOut","ZoomIn"}},
+                {"上一曲/下一曲",{"PreviousTrack","NextTrack"}},{"切换虚拟桌面",{desktopNavigation(false),desktopNavigation(true)}},
+                {"前进/后退",{"MouseBack","MouseForward"}},{"应用导航",{"Alt+Shift+Tab","Alt+Tab"}},{"无动作",{"None","None"}}};
+    }
+    static QList<Preset> gesturePresets() {
+        using loo_ui::platform::actionShortcut;
+        using loo_ui::platform::desktopNavigation;
+        return {{"虚拟桌面",{actionShortcut("Super+Tab"),desktopNavigation(false),desktopNavigation(true),actionShortcut("Super"),actionShortcut("Super+D")}},
+                {"媒体控制",{"PlayPause","PreviousTrack","NextTrack","VolumeUp","VolumeDown"}},
+                {"窗口管理",{"Alt+Tab",actionShortcut("Super+Left"),actionShortcut("Super+Right"),actionShortcut("Super+Up"),actionShortcut("Super+D")}},
+                {"应用程序导航",{"Alt+Tab","Alt+Shift+Tab","Alt+Tab",actionShortcut("Super"),actionShortcut("Super+D")}},
+                {"排列窗口",{"Alt+Tab",actionShortcut("Super+Left"),actionShortcut("Super+Right"),actionShortcut("Super+Up"),actionShortcut("Super+Down")}}};
+    }
+    static bool matchesPreset(const auto& entries,const QStringList& keys,const QStringList& values) {
+        for(int i=0;i<keys.size();++i)if(entries.value(keys[i])!=values[i])return false;
+        return true;
+    }
     QWidget* mappingsPage() {
         auto* outer=new QWidget;auto* body=new QHBoxLayout(outer);body->setContentsMargins(0,0,0,0);body->setSpacing(0);
         buttonCanvas_=new loo_ui::DeviceCanvas;body->addWidget(buttonCanvas_,1);
@@ -1010,6 +1038,13 @@ private:
         auto* drawerLayout=new QVBoxLayout(drawer);drawerLayout->setContentsMargins(24,28,24,28);
         auto* top=new QHBoxLayout;auto* title=new QLabel;title->setStyleSheet("font-size:24px;font-weight:600;");top->addWidget(title);top->addStretch();
         auto* close=new QPushButton;close->setIcon(glyph("close"));close->setIconSize(QSize(26,26));close->setProperty("iconButton",true);close->setObjectName("closeButtonDrawer");close->setAccessibleName(QStringLiteral("关闭侧栏"));close->setFixedSize(36,36);top->addWidget(close);drawerLayout->addLayout(top);
+        auto* section=new QLabel(QStringLiteral("推荐"));
+        section->setStyleSheet("font-size:17px;font-weight:600;padding:10px 0;");
+        drawerLayout->addWidget(section);
+        auto* choices=new QListWidget;
+        choices->setObjectName("actionChoices");
+        choices->setStyleSheet("QListWidget{background:transparent;border:0;outline:0;} QListWidget::item{height:38px;padding-left:12px;border-radius:6px;} QListWidget::item:hover{background:#252525;} QListWidget::item:selected{background:#143431;color:#00dfce;}");
+        drawerLayout->addWidget(choices,1);
         auto* scroll = new QScrollArea;
         scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);drawerLayout->addWidget(scroll);
         auto* page = new QWidget;
@@ -1056,9 +1091,76 @@ private:
             });
         }
         scroll->setWidget(page);
-        buttonCanvas_->selected=[this,drawer,title,form](int index){
+        auto footer=[drawerLayout](QString name,QString label){
+            auto* button=new QPushButton(label);
+            button->setObjectName(name);button->setMinimumHeight(42);
+            button->setStyleSheet("QPushButton{text-align:left;border:0;border-top:1px solid #303030;background:transparent;padding-left:8px;} QPushButton:hover{color:#00dfce;background:#202020;}");
+            drawerLayout->addWidget(button);return button;
+        };
+        auto* smart=footer("bindingSmart","SMART ACTIONS        ›");
+        auto* more=footer("bindingMore","其他动作        ›");
+        auto* custom=footer("bindingCustom","自定义快捷键        ›");
+        const QStringList prefixes{"0052","00c4","thumb.","0056","0053","00c3"};
+        auto render=[this,choices,section,scroll,more,custom,smart,prefixes](int index,int mode){
+            const bool wheel=index==2,gesture=index==5,editing=mode==2;
+            const QStringList keys=wheel?QStringList{"thumb.left","thumb.right"}:
+                gesture && mode==0?gestureKeys():QStringList{prefixes[index]};
+            choices->setProperty("keys",keys);choices->setProperty("mode",mode);
+            choices->clear();choices->setVisible(!editing);scroll->setVisible(editing);
+            more->setVisible(!wheel && !editing);more->setText(mode==1?"返回推荐        ‹":"其他动作        ›");
+            smart->setVisible(!editing);
+            custom->setText(editing?"返回推荐        ‹":wheel?"自定义左右动作        ›":gesture?"自定义手势        ›":"自定义快捷键        ›");
+            section->setText(editing?"自定义":mode==1?"其他动作":gesture?"手势预设":"推荐");
+            if(editing)return;
+            auto entries=globalBindings(draft_);
+            const auto overrides=globalBindings(draft_,profile_->currentData().toString());
+            for(auto it=overrides.cbegin();it!=overrides.cend();++it)entries[it.key()]=it.value();
+            auto append=[&](const Preset& preset){
+                auto* row=new QListWidgetItem(preset.name,choices);
+                row->setData(Qt::UserRole,preset.values);
+                row->setToolTip(preset.values.join("  /  "));
+                if(matchesPreset(entries,keys,preset.values))choices->setCurrentItem(row);
+            };
+            if(wheel|| (gesture && mode==0)){
+                for(const auto& preset:wheel?wheelPresets():gesturePresets())append(preset);
+                return;
+            }
+            const QList<QStringList> recommended{{"MouseMiddle","WheelMode","Super+Tab","Super+D"},
+                {"Super+L","WheelMode","PrintScreen","Super+Tab"},{},{"MouseForward","Ctrl+V","VolumeUp","Ctrl+Y","Super+Tab"},
+                {"MouseBack","Ctrl+C","VolumeDown","Ctrl+Z","Super+Tab"},{}};
+            const QList<Preset> actions{{"中键",{"MouseMiddle"}},{"切换滚轮模式",{"WheelMode"}},{"任务视图",{"Super+Tab"}},
+                {"显示桌面",{"Super+D"}},{"锁定",{"Super+L"}},{"屏幕截图",{"PrintScreen"}},{"前进",{"MouseForward"}},
+                {"粘贴",{"Ctrl+V"}},{"提高音量",{"VolumeUp"}},{"重做",{"Ctrl+Y"}},{"后退",{"MouseBack"}},
+                {"复制",{"Ctrl+C"}},{"降低音量",{"VolumeDown"}},{"撤销",{"Ctrl+Z"}},{"静音",{"Mute"}},
+                {"播放 / 暂停",{"PlayPause"}},{"上一曲",{"PreviousTrack"}},{"下一曲",{"NextTrack"}},
+                {"上一个标签页",{"Ctrl+Shift+Tab"}},{"下一个标签页",{"Ctrl+Tab"}},{"切换应用",{"Alt+Tab"}},{"无动作",{"None"}}};
+            auto add=[&](const Preset& p){append({p.name,{loo_ui::platform::actionShortcut(p.values.first())}});};
+            if(mode==1){for(const auto& p:actions)add(p);}
+            else for(const auto& code:recommended[index])for(const auto& p:actions)if(p.values.first()==code)add(p);
+        };
+        auto apply=[this,choices](QListWidgetItem* item){
+            const auto keys=choices->property("keys").toStringList(),values=item->data(Qt::UserRole).toStringList();
+            if(keys.size()!=values.size())return;
+            const auto profile=profile_->currentData().toString();
+            if(matchesPreset(globalBindings(draft_,profile),keys,values))return;
+            for(int i=0;i<keys.size();++i)draft_=replaceGlobalBinding(draft_,keys[i],values[i],profile);
+            setEditors(draft_);scheduleSave();
+        };
+        connect(choices,&QListWidget::itemClicked,this,apply);
+        connect(choices,&QListWidget::itemActivated,this,apply);
+        connect(more,&QPushButton::clicked,this,[=,this]{render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt()==1?0:1);});
+        connect(custom,&QPushButton::clicked,this,[=,this]{render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt()==2?0:2);});
+        connect(smart,&QPushButton::clicked,this,[this,prefixes]{
+            const int index=buttonCanvas_->selectedIndex();
+            trigger_->setCurrentIndex(trigger_->findData(index==2?QStringLiteral("thumb.left"):prefixes[index]));
+            loadSmart();pages_->setCurrentIndex(2);
+        });
+        connect(profile_,&QComboBox::currentIndexChanged,this,[this,choices,render]{
+            if(buttonCanvas_->selectedIndex()>=0)render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt());
+        });
+        buttonCanvas_->selected=[this,drawer,title,form,prefixes,render](int index){
             buttonCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("中键"),QStringLiteral("顶部按钮"),QStringLiteral("拇指滚轮"),QStringLiteral("前进"),QStringLiteral("后退"),QStringLiteral("手势")}[index]);
-            const QStringList prefixes{"0052","00c4","thumb.","0056","0053","00c3"};
+            render(index,0);
             for(auto it=bindings_.cbegin();it!=bindings_.cend();++it)form->setRowVisible(it.value(),it.key().startsWith(prefixes[index]));
             navigation_->hide();heading_->hide();headerInset_->setFixedWidth(352);drawer->show();
         };
@@ -1090,7 +1192,8 @@ private:
             {QStringLiteral("中键"), QStringLiteral("0052")}, {QStringLiteral("后退按钮"), QStringLiteral("0053")},
             {QStringLiteral("前进按钮"), QStringLiteral("0056")}, {QStringLiteral("顶部按钮"), QStringLiteral("00c4")},
             {QStringLiteral("拇指按钮 · 单击"), QStringLiteral("00c3")}, {QStringLiteral("手势 · 向左"), QStringLiteral("00c3.left")},
-            {QStringLiteral("手势 · 向右"), QStringLiteral("00c3.right")}, {QStringLiteral("全局快捷键"), QStringLiteral("hotkey")}};
+            {QStringLiteral("手势 · 向右"), QStringLiteral("00c3.right")},{"手势 · 向上","00c3.up"},{"手势 · 向下","00c3.down"},
+            {"拇指滚轮 · 向左","thumb.left"},{"拇指滚轮 · 向右","thumb.right"},{QStringLiteral("全局快捷键"), QStringLiteral("hotkey")}};
         for (const auto& pair : triggers) trigger_->addItem(pair.first, pair.second);
         form->addRow(QStringLiteral("触发器"), trigger_);
         hotkey_ = new QKeySequenceEdit(page); hotkey_->setObjectName(QStringLiteral("smartHotkey"));
@@ -1435,7 +1538,7 @@ private:
                 setEditors(QString::fromUtf8(bytes), false);
                 if (start) { startBackend(); return; }
                 if (!backendRunning_) {
-                    message(QStringLiteral("Saved. Start the backend to apply mappings."));
+                    message(QStringLiteral("已保存。启动后台后映射生效。"));
                     return;
                 }
                 submit({QStringLiteral("reload"), {QStringLiteral("reload"), config_},
@@ -1865,12 +1968,40 @@ int interactionTests() {
     const auto testProfile=loo_ui::platform::profileName(QStringLiteral("firefox"));
     if (!await([&] { return readFile(path).contains('['+testProfile+']'); })) return 13;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav1")),Qt::LeftButton);
+    auto* actions=window.findChild<QListWidget*>("actionChoices");
+    auto pick=[&](QString label){
+        const auto rows=actions->findItems(label,Qt::MatchExactly);
+        if(rows.size()!=1 || !actions->isVisible())return false;
+        actions->scrollToItem(rows.first());
+        QTest::mouseClick(actions->viewport(),Qt::LeftButton,Qt::NoModifier,actions->visualItemRect(rows.first()).center());
+        return true;
+    };
+    QTest::mouseClick(tabs->widget(1)->findChild<QPushButton*>("hotspot_2"),Qt::LeftButton);
+    if(!actions || actions->count()!=9 || !pick("水平滚动"))return 81;
+    if(!await([&]{
+        const auto profile=globalBindings(readFile(path),testProfile);
+        return profile.value("thumb.left")=="ScrollLeft" && profile.value("thumb.right")=="ScrollRight";
+    }))return 82;
+    if(!screenshot(window,"linux-wheel-presets.png"))return 83;
+    QTest::mouseClick(tabs->widget(1)->findChild<QPushButton*>("hotspot_5"),Qt::LeftButton);
+    if(!pick("媒体控制") || !await([&]{
+        const auto profile=globalBindings(readFile(path),testProfile);
+        return profile.value("00c3")=="PlayPause" && profile.value("00c3.left")=="PreviousTrack" &&
+            profile.value("00c3.right")=="NextTrack" && profile.value("00c3.up")=="VolumeUp" && profile.value("00c3.down")=="VolumeDown";
+    }))return 84;
+    if(!screenshot(window,"linux-gesture-presets.png"))return 85;
     QTest::mouseClick(tabs->widget(1)->findChild<QPushButton*>(QStringLiteral("hotspot_4")),Qt::LeftButton);
+    if(!pick("复制") || !await([&]{return globalBindings(readFile(path),testProfile).value("0053")=="Ctrl+C";}))return 86;
+    QTest::mouseClick(window.findChild<QPushButton*>("bindingMore"),Qt::LeftButton);
+    if(actions->count()<15)return 87;
+    QTest::mouseClick(window.findChild<QPushButton*>("bindingCustom"),Qt::LeftButton);
     auto* mapping = window.findChild<QComboBox*>(QStringLiteral("binding_0053"));
     QTest::mouseClick(mapping->lineEdit(), Qt::LeftButton);
     QTest::keyClick(mapping->lineEdit(), Qt::Key_A, Qt::ControlModifier); QTest::keyClicks(mapping->lineEdit(), "Ctrl+Tab");
     if (!await([&] { return globalBindings(readFile(path), testProfile).value(QStringLiteral("0053")) == QStringLiteral("Ctrl+Tab"); })) return 14;
     if (globalBindings(readFile(path)).value(QStringLiteral("0053")) != QStringLiteral("MouseBack")) return 15;
+    QTest::mouseClick(window.findChild<QPushButton*>("bindingCustom"),Qt::LeftButton);
+    QTest::mouseClick(window.findChild<QPushButton*>("bindingMore"),Qt::LeftButton);
     if (!screenshot(window,QStringLiteral("linux-button-sidebar.png")))return 30;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("closeButtonDrawer")),Qt::LeftButton);
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav0")),Qt::LeftButton);

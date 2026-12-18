@@ -6,6 +6,8 @@ void require(bool value,const char* message){if(!value)throw std::runtime_error(
 template<class F> void rejects(F f){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}require(rejected,"Invalid input was accepted");}
 int main() {
     try {
+        require(actions("ZoomIn").front().keys==std::vector<unsigned>{KEY_LEFTCTRL,KEY_EQUAL} &&
+                actions("ZoomOut").front().keys==std::vector<unsigned>{KEY_LEFTCTRL,KEY_MINUS},"Wheel zoom shortcuts");
         auto config=parse("[global]\n0053=MouseBack\n00C3=None\n00C3.left=Ctrl+Alt+Left\nthumb.left=VolumeDown\nthumb.speed=150\n");
         require(config.bindings.size()==4 && config.speed==150,"Config values");
         require(layout(config).at(0xc3),"Raw XY required for gesture");

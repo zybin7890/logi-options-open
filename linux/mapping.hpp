@@ -74,6 +74,9 @@ inline std::vector<Action> actions(std::string_view value) {
         if(text.empty()) throw std::runtime_error("Empty action");
         Action action;
         if(text=="None") {}
+        else if(text=="ZoomIn" || text=="ZoomOut") {
+            action.keys={KEY_LEFTCTRL,static_cast<unsigned>(text=="ZoomIn"?KEY_EQUAL:KEY_MINUS)};
+        }
         else if(text=="WheelMode") action.operation=Op::wheel_mode;
         else if(text=="Ring") action.operation=Op::ring;
         else if(text.starts_with("Folder(") && text.ends_with(')')) {
