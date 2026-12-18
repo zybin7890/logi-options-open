@@ -9,6 +9,7 @@
 #include <QAction>
 #include <QMenu>
 #include <QListWidget>
+#include <QStackedWidget>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -602,13 +603,14 @@ public:
         deviceCard->setIcon(QIcon(loo_ui::assetPixmap(QStringLiteral("front.png"))));
         deviceCard->setIconSize(QSize(154,225));
         deviceCard->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        deviceCard->setFixedSize(208,278);
-        deviceCard->setStyleSheet("QToolButton{background:transparent;border:0;border-radius:12px;padding:8px;font-size:19px;}QToolButton:hover{background:#222222;}");
+        deviceCard->setFixedSize(184,250);
+        deviceCard->setStyleSheet("QToolButton{background:transparent;border:0;padding:0;font-size:16px;}QToolButton:hover{color:#00d8c6;}");
         auto* addDevice=new QPushButton(QStringLiteral("添加设备"));
         addDevice->setObjectName("homeAddDevice");
         addDevice->setIcon(glyph("add"));
         addDevice->setIconSize(QSize(24,24));
         addDevice->setMinimumSize(160,46);
+        addDevice->setStyleSheet("QPushButton{border:0;background:transparent;font-size:16px;}QPushButton:hover{color:#00d8c6;}");
         homeLayout->setRowStretch(0,1);
         homeLayout->setRowStretch(3,1);
         homeLayout->addWidget(deviceCard,1,1,Qt::AlignCenter);
@@ -645,10 +647,15 @@ public:
             headerInset_->setFixedWidth(editing?352:0);
             profileEditor_->hide();rebuildProfiles();
         });
-        connect(smart,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(2);});
+        connect(smart,&QPushButton::clicked,this,[this,tabs]{tabs->setCurrentIndex(2);showSmartLibrary();});
         connect(ring,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(3);});
         connect(advanced,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(4);});
-        connect(home,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(8);});
+        connect(home,&QPushButton::clicked,this,[this,tabs]{
+            if(tabs->currentIndex()==2 && smartStack_->currentIndex()==1){
+                if(smartFromButton_)tabs->setCurrentIndex(1);
+                else showSmartLibrary();
+            }else tabs->setCurrentIndex(8);
+        });
         tabs->setCurrentIndex(8);
         auto* footer = new QHBoxLayout;
         battery_=new QLabel(QStringLiteral("电量 —"));battery_->setObjectName("battery");footer->addWidget(battery_);footer->addStretch();
@@ -928,7 +935,8 @@ private:
         if(!profileBar_)return;
         while(auto* item=profileBar_->takeAt(0)){if(auto* widget=item->widget()){widget->hide();widget->deleteLater();}delete item;}
         profileBar_->addStretch();
-        const bool visible=pages_ && (pages_->currentIndex()==0 || pages_->currentIndex()==1 || pages_->currentIndex()==2);
+        const bool visible=pages_ && (pages_->currentIndex()==0 || pages_->currentIndex()==1 ||
+            (pages_->currentIndex()==2 && smartStack_ && smartStack_->currentIndex()==1));
         profileHost_->setVisible(visible);
         if(!visible)return;
         const int count=pages_->currentIndex()==0?1:profile_->count();
@@ -1225,7 +1233,7 @@ private:
         connect(smart,&QPushButton::clicked,this,[this,prefixes]{
             const int index=buttonCanvas_->selectedIndex();
             trigger_->setCurrentIndex(trigger_->findData(index==2?QStringLiteral("thumb.left"):prefixes[index]));
-            loadSmart();pages_->setCurrentIndex(2);
+            pages_->setCurrentIndex(2);openSmartEditor(true);
         });
         connect(profile_,&QComboBox::currentIndexChanged,this,[this,choices,render]{
             if(buttonCanvas_->selectedIndex()>=0)render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt());
@@ -1251,8 +1259,93 @@ private:
         return loo_ui::platform::actionShortcut(key);
     }
 
+    void openSmartEditor(bool fromButton=false){
+        smartFromButton_=fromButton;
+        smartStack_->setCurrentIndex(1);
+        heading_->setText(QStringLiteral("编辑 Smart Actions"));
+        loadSmart();rebuildProfiles();
+    }
+    void showSmartLibrary(){
+        smartFromButton_=false;smartStack_->setCurrentIndex(0);
+        heading_->setText(QStringLiteral("Smart Actions"));
+        rebuildProfiles();refreshSmartCards_();
+    }
+    QWidget* smartLibrary(){
+        auto* library=new QWidget;
+        auto* row=new QHBoxLayout(library);row->setContentsMargins(12,8,16,20);
+        auto* nav=new QVBoxLayout;
+        auto* templates=new QPushButton("模板");auto* manage=new QPushButton("管理");
+        auto* group=new QButtonGroup(library);
+        for(auto* button:{templates,manage}){
+            button->setCheckable(true);button->setFixedSize(92,42);group->addButton(button);
+            button->setStyleSheet("QPushButton{border:0;background:transparent;font-weight:600;}QPushButton:checked{color:#101010;background:#00d8c6;}");
+        }
+        templates->setChecked(true);manage->setObjectName("manageActions");
+        nav->addStretch();nav->addWidget(templates);nav->addWidget(manage);nav->addStretch();
+        row->addLayout(nav);row->addStretch(1);
+        auto* area=new QWidget;area->setMaximumWidth(840);row->addWidget(area,6);row->addStretch(1);
+        auto* content=new QVBoxLayout(area);content->setSpacing(18);
+        auto* bar=new QHBoxLayout;bar->addStretch();
+        auto* search=new QLineEdit;search->setPlaceholderText("搜索 Smart Actions");search->setClearButtonEnabled(true);
+        search->setFixedWidth(270);search->setObjectName("smartSearch");bar->addWidget(search);
+        auto* create=new QPushButton("＋ 创建");create->setObjectName("createSmart");
+        create->setStyleSheet("background:#00d8c6;color:#101010;border:0;padding:12px 22px;font-weight:600;");
+        bar->addWidget(create);content->addLayout(bar);
+        auto* tip=new QLabel;tip->setWordWrap(true);
+        tip->setStyleSheet("background:#262626;border-radius:8px;padding:20px;font-size:15px;");
+        content->addWidget(tip);
+        auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
+        auto* grid=new QWidget;auto* cards=new QGridLayout(grid);cards->setSpacing(16);cards->setAlignment(Qt::AlignTop);
+        scroll->setWidget(grid);content->addWidget(scroll,1);
+        connect(create,&QPushButton::clicked,this,[this]{
+            trigger_->setCurrentIndex(0);openSmartEditor();heading_->setText("创建 Smart Actions");
+        });
+        refreshSmartCards_=[this,cards,templates,search,tip]{
+            while(auto* item=cards->takeAt(0)){if(auto* w=item->widget()){w->hide();w->deleteLater();}delete item;}
+            const bool browsing=templates->isChecked();
+            tip->setText(browsing?"选择模板，查看操作顺序并选择触发器。添加到触发器后自动保存。":"选择已有映射，编辑它的触发器和操作。");
+            int count=0;
+            auto card=[&](QString title,QString subtitle,auto activate){
+                if(!(title+" "+subtitle).contains(search->text().trimmed(),Qt::CaseInsensitive))return;
+                auto* button=new QPushButton(title+"\n\n"+subtitle);button->setMinimumHeight(130);
+                button->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);button->setToolTip(subtitle);
+                button->setStyleSheet("QPushButton{text-align:left;padding:18px;background:#242424;border:1px solid #303030;border-radius:10px;font-size:15px;}QPushButton:hover{border-color:#00d8c6;background:#292929;}");
+                connect(button,&QPushButton::clicked,this,activate);
+                cards->addWidget(button,count/2,count%2);++count;
+            };
+            if(browsing){
+                for(const auto& recipe:QList<Preset>{{"复制并新建标签页",{"Ctrl+C","Ctrl+T","Wait(200)","Ctrl+V"}},
+                        {"新建文档并粘贴",{"Ctrl+N","Wait(300)","Ctrl+V"}},{"全选并复制",{"Ctrl+A","Ctrl+C"}},
+                        {"保存并关闭标签页",{"Ctrl+S","Wait(300)","Ctrl+W"}}}){
+                    card(recipe.name,recipe.values.join("  ›  "),[this,recipe]{
+                        openSmartEditor();pendingRecipe_=recipe.values.join(';');
+                        recipeButton_->setText("添加模板 · "+recipe.name);recipeButton_->setToolTip(recipe.values.join("  ›  "));
+                        recipeButton_->show();
+                    });
+                }
+            }else{
+                for(int p=0;p<profile_->count();++p){
+                    const auto entries=globalBindings(draft_,profile_->itemData(p).toString());
+                    for(int i=0;i<trigger_->count();++i){
+                        const auto value=entries.value(trigger_->itemData(i).toString());
+                        if(value.isEmpty()||value=="None")continue;
+                        card(profile_->itemText(p)+" · "+trigger_->itemText(i),builtInNames().value(value,value),
+                            [this,p,i]{profile_->setCurrentIndex(p);trigger_->setCurrentIndex(i);openSmartEditor();});
+                    }
+                }
+            }
+            if(!count)cards->addWidget(new QLabel("没有匹配的操作"),0,0);
+        };
+        connect(templates,&QPushButton::clicked,this,[this]{refreshSmartCards_();});
+        connect(manage,&QPushButton::clicked,this,[this]{refreshSmartCards_();});
+        connect(search,&QLineEdit::textChanged,this,[this]{refreshSmartCards_();});
+        return library;
+    }
     QWidget* smartPage() {
+        smartStack_=new QStackedWidget;
+        smartStack_->addWidget(smartLibrary());
         auto* page = new QWidget;
+        smartStack_->addWidget(page);
         auto* center=new QHBoxLayout(page);
         auto* editor=new QWidget(page);editor->setMaximumWidth(500);
         editor->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
@@ -1276,6 +1369,15 @@ private:
         form->addRow(QStringLiteral("快捷键"), hotkey_);
         form->setRowVisible(hotkey_, false);
         layout->addLayout(form);
+        recipeButton_=new QPushButton;recipeButton_->hide();layout->addWidget(recipeButton_);
+        connect(recipeButton_,&QPushButton::clicked,this,[this]{
+            if(pendingRecipe_.isEmpty()||smartKey().isEmpty())return;
+            const auto before=smartSequence();
+            const auto sequence=before=="None"?pendingRecipe_:before+";"+pendingRecipe_;
+            draft_=replaceGlobalBinding(draft_,smartKey(),sequence,smartSection());
+            recipeButton_->hide();pendingRecipe_.clear();setEditors(draft_);scheduleSave();
+        });
+        connect(smartStack_,&QStackedWidget::currentChanged,this,[this]{recipeButton_->hide();pendingRecipe_.clear();});
         auto* then=new QLabel(QStringLiteral("那么…"));then->setStyleSheet("font-size:20px;font-weight:700;padding:10px 20px;");layout->addWidget(then);
         steps_ = new QTableWidget(0, 3, page); steps_->setObjectName(QStringLiteral("smartSteps"));
         auto* numbers=new StepNumbers(steps_);steps_->setVerticalHeader(numbers);
@@ -1317,7 +1419,7 @@ private:
         connect(up, &QPushButton::clicked, this, [this] { moveStep(-1); });
         connect(down, &QPushButton::clicked, this, [this] { moveStep(1); });
         connect(play, &QPushButton::clicked, this, [this] { playSequence(smartSequence()); });
-        return page;
+        return smartStack_;
     }
 
     void addStep(const QString& type, const QString& value) {
@@ -1682,6 +1784,11 @@ private:
     QLineEdit* profileName_{};
     QKeySequenceEdit* hotkey_{};
     QFormLayout* smartForm_{};
+    QStackedWidget* smartStack_{};
+    QPushButton* recipeButton_{};
+    QString pendingRecipe_;
+    bool smartFromButton_{};
+    std::function<void()> refreshSmartCards_;
     QTableWidget* steps_{};
     QMap<QString, QCheckBox*> checks_;
     QMap<QString, QComboBox*> bindings_;
@@ -2122,6 +2229,10 @@ int interactionTests() {
     auto* smartNavigation=window.findChild<QPushButton*>(QStringLiteral("navSmart"));
     if(!await([&]{return tabs->currentIndex()==8 && smartNavigation->isVisible();}))return 33;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("navSmart")),Qt::LeftButton);
+    if(!screenshot(window,"linux-smart-library.png"))return 98;
+    QTest::mouseClick(window.findChild<QPushButton*>("manageActions"),Qt::LeftButton);
+    if(!screenshot(window,"linux-smart-manage.png"))return 99;
+    QTest::mouseClick(window.findChild<QPushButton*>("createSmart"),Qt::LeftButton);
     if(!await([&]{return tabs->currentIndex()==2 && window.findChild<QPushButton*>(QStringLiteral("addStep"))->isVisible();}))return 34;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("addStep")), Qt::LeftButton);
     auto* steps = window.findChild<QTableWidget*>(QStringLiteral("smartSteps"));
@@ -2131,10 +2242,13 @@ int interactionTests() {
     if (!screenshot(window, QStringLiteral("linux-smart-actions.png"))) return 27;
     auto* handle=steps->verticalHeader()->viewport();
     auto dragStep=[&](int from,int to){
+        qInfo()<<"Smart Actions drag"<<from<<to;
         const QPoint start(28,steps->rowViewportPosition(from)+24),end(28,steps->rowViewportPosition(to)+24);
         QTest::mousePress(handle,Qt::LeftButton,Qt::NoModifier,start);
         QTest::qWait(75);
-        QTest::mouseMove(handle,end);
+        QMouseEvent move(QEvent::MouseMove,QPointF(end),QPointF(handle->mapToGlobal(end)),
+                         Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(handle,&move);
         QTest::mouseRelease(handle,Qt::LeftButton,Qt::NoModifier,end);
     };
     const auto beforeDrag=globalBindings(readFile(path),testProfile).value("0052");
@@ -2147,6 +2261,9 @@ int interactionTests() {
     if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052")==beforeDrag+";Wait(100)";}))return 96;
     QTest::mouseClick(steps->cellWidget(steps->rowCount()-1,2),Qt::LeftButton);
     if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052")==beforeDrag;}))return 97;
+    qInfo()<<"Smart Actions deletion persisted";
+    value=static_cast<QLineEdit*>(steps->cellWidget(steps->rowCount()-1,1));
+    if(!value || value->text()!="240")return 100;
     value->setFocus();
     const auto valid = readFile(path);
     QTest::keyClick(value, Qt::Key_A, Qt::ControlModifier); QTest::keyClicks(value, "not-a-number");
