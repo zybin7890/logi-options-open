@@ -780,6 +780,8 @@ public:
             slider_->setRange(0, static_cast<int>(dpiChoices_.size()) - 1);
         }
         const auto dpi = settings.value(QStringLiteral("dpi"));
+        dpi_->setVisible(dpi.isDouble());
+        dpiUnavailable_->setVisible(!dpi.isDouble());
         dpi_->setEnabled(dpi.isDouble());
         slider_->setEnabled(dpi.isDouble() && !dpiChoices_.empty());
         if (dpi.isDouble()) {
@@ -906,13 +908,16 @@ private:
             }});
     }
     void updatePointerSummary(){
-        pointerCanvas_->setLabels({QStringLiteral("滚动方向：%2\n高分辨率：%3\nSmartShift：%1")
-            .arg(smartShift_->value()?QStringLiteral("开启"):QStringLiteral("关闭"))
-            .arg(checks_.value("invert")->isChecked()?QStringLiteral("反向"):QStringLiteral("标准"))
-            .arg(checks_.value("hires")->isChecked()?QStringLiteral("开启"):QStringLiteral("关闭")),
-            QStringLiteral("速度：%1 DPI").arg(dpi_->value()),
+        const auto state=[this](QString key,QString on,QString off){
+            const auto value=confirmedSettings_.value(key);
+            return value.isDouble()?(value.toInt()?on:off):QStringLiteral("未读取");
+        };
+        const auto dpi=confirmedSettings_.value("dpi");
+        pointerCanvas_->setLabels({QStringLiteral("滚动方向：%1\n高分辨率：%2\nSmartShift：%3")
+            .arg(state("invert","反向","标准"),state("hires","开启","关闭"),state("smartshift","开启","关闭")),
+            dpi.isDouble()?QStringLiteral("速度：%1 DPI").arg(dpi.toInt()):QStringLiteral("未读取"),
             QStringLiteral("速度：%1%\n滚动方向：%2").arg(thumbSpeed_->value())
-                .arg(checks_.value("thumb-invert")->isChecked()?QStringLiteral("反向"):QStringLiteral("默认"))});
+                .arg(state("thumb-invert","反向","默认"))});
     }
     QWidget* informationPage(const QString& title,const QString& detail) {
         auto* page=new QWidget;auto* layout=new QVBoxLayout(page);layout->setContentsMargins(80,80,80,80);layout->addStretch();
@@ -1002,16 +1007,19 @@ private:
         auto* dpiLayout = new QHBoxLayout(dpiRow);
         dpiLayout->setContentsMargins(0, 0, 0, 0);
         slider_ = new QSlider(Qt::Horizontal, dpiRow);
+        slider_->setMinimumHeight(30);
+        dpiUnavailable_=new QLabel(QStringLiteral("未读取"),dpiRow);
         dpi_ = new QSpinBox(dpiRow);
         dpi_->setRange(100, 8000);
         dpi_->setSuffix(QStringLiteral(" DPI"));
         dpi_->setKeyboardTracking(false);
         dpi_->setEnabled(false); slider_->setEnabled(false);
-        dpiLayout->addWidget(slider_, 1); dpiLayout->addWidget(dpi_);
+        dpiLayout->addWidget(slider_, 1); dpiLayout->addWidget(dpi_);dpiLayout->addWidget(dpiUnavailable_);dpi_->hide();
         form->addRow(QStringLiteral("指针速度"), dpiRow);
         auto* speedRow=new QWidget(group);
         auto* speedLayout=new QHBoxLayout(speedRow);speedLayout->setContentsMargins(0,0,0,0);
         thumbSpeed_=new QSlider(Qt::Horizontal,speedRow);thumbSpeed_->setObjectName("thumbSpeed");
+        thumbSpeed_->setMinimumHeight(30);
         thumbSpeed_->setRange(10,200);thumbSpeed_->setValue(100);
         auto* percent=new QLabel("100%");percent->setMinimumWidth(50);
         speedLayout->addWidget(thumbSpeed_);speedLayout->addWidget(percent);
@@ -1284,6 +1292,10 @@ private:
         steps_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::Fixed);steps_->setColumnWidth(2,55);
         steps_->setSelectionBehavior(QAbstractItemView::SelectRows);
         layout->addWidget(steps_, 1);
+        auto fitSteps=[this]{steps_->setMaximumHeight(2+56*std::clamp(steps_->rowCount(),1,6));};
+        connect(steps_->model(),&QAbstractItemModel::rowsInserted,this,fitSteps);
+        connect(steps_->model(),&QAbstractItemModel::rowsRemoved,this,fitSteps);
+        fitSteps();
         auto* buttons = new QHBoxLayout;
         auto* add = new QPushButton(QStringLiteral("＋ 添加操作"), page); add->setObjectName(QStringLiteral("addStep"));
         auto* up = new QPushButton(QStringLiteral("上移"), page); up->setObjectName(QStringLiteral("stepUp"));
@@ -1296,6 +1308,7 @@ private:
         layout->addLayout(buttons);
         auto* help = new QLabel(QStringLiteral("更改自动保存并生效。"), page);
         help->setWordWrap(true); layout->addWidget(help);
+        layout->addStretch();
         connect(trigger_, &QComboBox::currentIndexChanged, this, [this] { if (!loading_) loadSmart(); });
         connect(hotkey_, &QKeySequenceEdit::keySequenceChanged, this, [this] { if (!loading_) loadSmart(); });
         connect(add, &QPushButton::clicked, this, [this] {
@@ -1528,7 +1541,8 @@ private:
             const auto document = QJsonDocument::fromJson(output.toUtf8(), &parse);
             if (ok && parse.error == QJsonParseError::NoError && document.isObject()) applyStatus(document.object());
             else {
-                  confirmedSettings_ = {};
+                confirmedSettings_ = {};
+                dpi_->hide();dpiUnavailable_->show();updatePointerSummary();
                 device_->setText(QStringLiteral("设备未连接"));
                 battery_->setText(QStringLiteral("电量 —"));
                 findChild<QLabel*>("homeBattery")->setText(QStringLiteral("设备未连接"));
@@ -1584,7 +1598,7 @@ private:
                     }
                 }
 #endif
-                if(ok)updatePointerSummary();
+                if(ok){confirmedSettings_.insert(setting,value);updatePointerSummary();}
                 refreshAll();
             }});
     }
@@ -1661,6 +1675,7 @@ private:
     loo_ui::DeviceCanvas *buttonCanvas_{},*pointerCanvas_{};
     QSpinBox *dpi_{}, *smartShift_{};
     QSlider *slider_{},*thumbSpeed_{};
+    QLabel* dpiUnavailable_{};
     QPlainTextEdit* advanced_{};
     QPushButton *start_{}, *stop_{};
     QComboBox *profile_{}, *trigger_{};
@@ -2099,6 +2114,7 @@ int interactionTests() {
     if(!speed->isVisible())return 89;
     QTest::keyClick(speed,Qt::Key_End);
     if(!await([&]{return globalBindings(readFile(path)).value("thumb.speed")=="200";}))return 90;
+    if(tabs->widget(0)->findChild<QPushButton*>("hotspot_1")->accessibleDescription().contains("100 DPI"))return 95;
     if(!screenshot(window,"linux-thumb-speed.png"))return 91;
     auto* home=window.findChild<QPushButton*>(QStringLiteral("homeNavigation"));
     if(!home || !home->isVisible())return 32;
@@ -2127,6 +2143,10 @@ int interactionTests() {
     if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052").startsWith("Wait(240);");}))return 93;
     dragStep(0,steps->rowCount()-1);
     if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052")==beforeDrag;}))return 94;
+    QTest::mouseClick(window.findChild<QPushButton*>("addStep"),Qt::LeftButton);
+    if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052")==beforeDrag+";Wait(100)";}))return 96;
+    QTest::mouseClick(steps->cellWidget(steps->rowCount()-1,2),Qt::LeftButton);
+    if(!await([&]{return globalBindings(readFile(path),testProfile).value("0052")==beforeDrag;}))return 97;
     value->setFocus();
     const auto valid = readFile(path);
     QTest::keyClick(value, Qt::Key_A, Qt::ControlModifier); QTest::keyClicks(value, "not-a-number");
