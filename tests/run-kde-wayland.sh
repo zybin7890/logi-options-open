@@ -109,5 +109,9 @@ done
 [[ "$ready" == 1 ]] || { cat "$evidence/kde-capabilities.log" "$evidence/kde-provider.log"; exit 1; }
 "$driver" 2>&1 | tee "$evidence/kde-wayland-test.log"
 python3 "$(dirname -- "$0")/wayland-worker-recovery.py" "$driver" "$evidence" 2>&1 | tee "$evidence/kde-worker-recovery.log"
-LOGI_TEST_REQUIRE_NATIVE_WAYLAND=1 "$bindir/logi-linux-gui-tests" 2>&1 | tee "$evidence/kde-gui-test.log"
+debugger=()
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    debugger=(gdb -nx --batch --return-child-result -ex 'set debuginfod enabled off' -ex run -ex 'thread apply all bt 24' --args)
+fi
+LOGI_TEST_REQUIRE_NATIVE_WAYLAND=1 "${debugger[@]}" "$bindir/logi-linux-gui-tests" 2>&1 | tee "$evidence/kde-gui-test.log"
 LOGI_TEST_REQUIRE_NATIVE_WAYLAND=1 "$bindir/logi-linux-gui-tests" --standalone-ring 2>&1 | tee "$evidence/kde-standalone-ring-test.log"
