@@ -56,6 +56,7 @@
 #include <QVBoxLayout>
 #include <QPainter>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QVariantAnimation>
 #include <QButtonGroup>
 #include <QToolButton>
@@ -234,7 +235,9 @@ protected:
         p->save();
         p->setOpacity(.38+.62*t);
         p->translate(QPointF(offset_)*(1.-t));
-        drawSource(p);
+        QPoint origin;
+        const auto layer=sourcePixmap(Qt::LogicalCoordinates,&origin,QGraphicsEffect::NoPad);
+        p->drawPixmap(origin,layer);
         p->restore();
     }
 };
@@ -778,7 +781,7 @@ public:
         homeLayout->addWidget(homeBattery,2,1,Qt::AlignHCenter);
         battery_->hide();
         connect(tabs,&QTabWidget::currentChanged,this,[this](int index){
-            battery_->setVisible(index!=8 && index!=2 && index!=3);Reveal::enter(pages_->currentWidget(),{0,12});
+            battery_->setVisible(index!=8 && index!=2 && index!=3);
         });
         footer->addWidget(new QSizeGrip(central),0,Qt::AlignBottom);
         layout->addLayout(footer);
@@ -1603,7 +1606,7 @@ private:
             draft_=replaceGlobalBinding(draft_,smartKey(),sequence,smartSection());
             recipeButton_->hide();pendingRecipe_.clear();setEditors(draft_);scheduleSave();
         });
-        connect(smartStack_,&QStackedWidget::currentChanged,this,[this]{recipeButton_->hide();pendingRecipe_.clear();Reveal::enter(smartStack_->currentWidget(),{0,16});});
+        connect(smartStack_,&QStackedWidget::currentChanged,this,[this]{recipeButton_->hide();pendingRecipe_.clear();});
         auto* then=new QLabel(QStringLiteral("那么…"));then->setStyleSheet("font-size:20px;font-weight:700;padding:10px 20px;");layout->addWidget(then);
         steps_ = new StepTable(page); steps_->setObjectName(QStringLiteral("smartSteps"));
         auto* numbers=new StepNumbers(steps_);steps_->setVerticalHeader(numbers);
@@ -2275,6 +2278,26 @@ int selfTest() {
         {QStringLiteral("settings"), QJsonObject{{QStringLiteral("dpi"), 1600},
             {QStringLiteral("smartshift"), 25}, {QStringLiteral("hires"), 1}, {QStringLiteral("invert"), 0}}}});
     if (!window.fixtureStateCorrect()) return 4;
+    const auto capture=qEnvironmentVariable("LOGI_TEST_EVIDENCE");
+    if(!capture.isEmpty()){
+        if(!QDir().mkpath(capture))return 7;
+        window.resize(1440,900);
+        window.show();
+        auto save=[&](const QString& file){
+            QApplication::processEvents();
+            return window.grab().save(QDir(capture).filePath(file));
+        };
+        if(!save("preview-home.png"))return 8;
+        window.findChild<QToolButton*>("openDevice")->click();
+        window.findChild<QPushButton*>("nav1")->click();
+        if(!save("preview-buttons.png"))return 9;
+        auto* tabs=window.findChild<QTabWidget*>("pages");
+        tabs->widget(1)->findChild<QPushButton*>("hotspot_2")->click();
+        QEventLoop loop;
+        QTimer::singleShot(250,&loop,&QEventLoop::quit);
+        loop.exec();
+        if(!save("preview-wheel.png"))return 10;
+    }
 #ifdef Q_OS_LINUX
     window.enableTray(false); // Must degrade gracefully under offscreen/headless mode.
     window.setCloseToTrayEnabled(true);
@@ -2417,7 +2440,24 @@ int interactionTests() {
         QTest::mouseClick(actions->viewport(),Qt::LeftButton,Qt::NoModifier,actions->visualItemRect(rows.first()).center());
         return true;
     };
+    struct PaintProbe final : QObject {
+        QElapsedTimer timer;
+        QList<qint64> paints;
+        bool eventFilter(QObject*,QEvent* event)override {
+            if(event->type()==QEvent::UpdateRequest)paints.append(timer.nsecsElapsed()/1000);
+            return false;
+        }
+    } probe;
+    probe.timer.start();
+    window.installEventFilter(&probe);
     QTest::mouseClick(tabs->widget(1)->findChild<QPushButton*>("hotspot_2"),Qt::LeftButton);
+    const auto clickUs=probe.timer.nsecsElapsed()/1000;
+    QTest::qWait(280);
+    const auto frames=probe.paints.size();
+    QTest::qWait(250);
+    window.removeEventFilter(&probe);
+    qInfo()<<"drawer click_us"<<clickUs<<"window update requests_us"<<probe.paints.mid(0,frames)
+           <<"idle updates in 250ms"<<probe.paints.size()-frames;
     if(!actions || actions->count()!=9 || !pick("水平滚动"))return 81;
     if(!await([&]{
         const auto profile=globalBindings(readFile(path),testProfile);
