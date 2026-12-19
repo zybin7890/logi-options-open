@@ -88,7 +88,7 @@ inline bool set_enabled(bool enable,
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
-        "Name=Logi Options Open\n"
+        "Name=logi-option-open\n"
         "Comment=Open-source HID++ mouse configuration tool\n"
         "Exec=" + quote_exec_arg(exe) + " --tray\n"
         "Icon=logi-options-open\n"

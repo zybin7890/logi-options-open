@@ -346,6 +346,11 @@ public:
     void action(const Action& action,const std::filesystem::path& config)override{
         if(action.operation==Op::text){desktop.type_text(action.text);return;}
         if(action.operation==Op::open){launch({"xdg-open",action.text});return;}
+        if(action.operation==Op::launch){
+            if(!std::filesystem::is_regular_file(action.text) || access(action.text.c_str(),X_OK)!=0)
+                throw std::runtime_error("Application unavailable or not executable");
+            launch({action.text});return;
+        }
         if(action.operation==Op::ring||action.operation==Op::folder){preview_ring(config,action.operation==Op::folder?action.text:std::string{});return;}
         throw std::runtime_error("Unsupported desktop action");
     }

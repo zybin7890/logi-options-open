@@ -1,9 +1,14 @@
 #include "../first_run.hpp"
 #include "../configuration_backup.hpp"
+#ifdef __linux__
+#include "../linux/import_windows.hpp"
+#include <QStandardPaths>
+#endif
 #include "../windows-native/native_smartshift.hpp"
 #include <QRadioButton>
 #include "ring_ui.hpp"
 #include "device_canvas.hpp"
+#include "action_list.hpp"
 #include "platform.hpp"
 #include "assets.hpp"
 
@@ -89,7 +94,7 @@
 
 namespace {
 
-constexpr auto title = "LogiNative";
+constexpr auto title = "logi-option-open";
 QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
     QPixmap image(64,64);image.fill(Qt::transparent);image.setDevicePixelRatio(2);
     QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setPen(QPen(color,1.7,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
@@ -258,7 +263,15 @@ public:
         p->setBrush(QColor(active?"#153834":hover?"#303030":"transparent"));
         p->drawRoundedRect(r,9,9);
         p->setPen(QColor(active?"#38ead6":"#f2f2f2"));
-        const auto label=r.adjusted(14,0,-36,0);
+        const bool group=!owner_ && i.data(loo_ui::ActionList::Group).toBool();
+        const auto symbol=owner_?QString():i.data(loo_ui::ActionList::Symbol).toString();
+        if(group){
+            p->setPen(QColor("#c8c8c8"));
+            p->drawText(r.adjusted(0,0,-14,0),Qt::AlignRight|Qt::AlignVCenter,
+                i.data(loo_ui::ActionList::Collapsed).toBool()?"›":"⌄");
+        }
+        if(!symbol.isEmpty())loo_ui::ActionList::paintSymbol(p,r,symbol);
+        const auto label=r.adjusted(symbol.isEmpty()?14:62,0,-36,0);
         p->drawText(label,Qt::AlignVCenter|Qt::AlignLeft,o.fontMetrics.elidedText(i.data().toString(),Qt::ElideRight,label.width()));
         if(active){
             p->translate(r.right()-21,r.center().y());
@@ -419,7 +432,7 @@ public:
                 QApplication::quit();
             });
             tray_->setContextMenu(menu);
-            tray_->setToolTip(QStringLiteral("Logi Options Open"));
+            tray_->setToolTip(QStringLiteral("logi-option-open"));
             connect(tray_, &QSystemTrayIcon::activated, this, [restore](QSystemTrayIcon::ActivationReason reason) {
                 if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) restore();
             });
@@ -497,7 +510,7 @@ public:
         auto* home = new QPushButton(central);home->setObjectName("homeNavigation");home->setIcon(glyph("back"));home->setIconSize(QSize(28,28));home->setProperty("iconButton",true);home->setFixedSize(40,44);
         home->setAccessibleName(QStringLiteral("返回首页"));header->addWidget(home);
         auto* heading = new QLabel(QStringLiteral("MX Master 3S"), central);
-        heading_=heading;heading->setStyleSheet(QStringLiteral("font-size:28px;font-weight:600;"));
+        heading_=heading;heading->setStyleSheet(QStringLiteral("font-size:36px;font-weight:700;"));
         header->addWidget(heading);
         header->addStretch();
         auto* refresh = new QPushButton(QStringLiteral("刷新设备"), central);refresh->setIcon(glyph("refresh"));refresh->setProperty("headerAction",true);header->addWidget(refresh);
@@ -662,7 +675,7 @@ public:
         cloudSyncGroup_ = new loo_ui::linux_panel::CloudSyncGroup(
             config_.toStdString(),
             runtime_,
-            [this] { return currentCloudSnapshot(); },
+            [this] { return confirmedSettings_; },
             [this] { return active_ || !tasks_.empty() || saveTimer_.isActive(); },
             [this](const loo_linux::config_sync::Options& opts,
                    const loo_linux::config_sync::SyncResult& res,
@@ -747,7 +760,7 @@ public:
             const QString iconName=index==1?"buttons":index==0?"pointer":index==5?"easy":index==6?"flow":"settings";
             button->setIcon(glyph(iconName));button->setIconSize(QSize(23,23));
             connect(button,&QPushButton::toggled,this,[button,iconName](bool on){button->setIcon(glyph(iconName,QColor(on?"#101010":"#eeeeee")));});
-            button->setProperty("navigation",true);button->setCheckable(true);button->setFixedWidth(index==5?162:index==0?148:index==6?114:104);button->setMinimumHeight(42);
+            button->setProperty("navigation",true);button->setCheckable(true);button->setFixedWidth(index==5?148:index==0?132:index==6?104:90);button->setMinimumHeight(42);
             navGroup->addButton(button,index);navigation->addWidget(button);
             connect(button,&QPushButton::clicked,this,[this,index]{pages_->setCurrentIndex(index);});
         }
@@ -813,7 +826,7 @@ public:
             profile_->setCurrentIndex(index); profileName_->clear();profileEditor_->hide(); setEditors(draft_); scheduleSave();
         });
         setStyleSheet(QStringLiteral(
-            "QMainWindow,QWidget{background:#1a1a1a;color:#eeeeee;font-size:15px;}"
+            "QMainWindow,QWidget{background:#191919;color:#eeeeee;font-size:15px;}"
             "QMainWindow{border:1px solid #555555;}QLabel{background:transparent;}"
             "QTabWidget::pane{border:0;}QPushButton[navigation=true]{text-align:left;border:0;border-radius:3px;background:transparent;padding:10px 12px;font-weight:600;}"
             "QPushButton[navigation=true]:checked{color:#101010;background:#00d8c6;}"
@@ -978,6 +991,17 @@ public:
             QFile file(path);if(!file.open(QIODevice::ReadOnly))throw std::runtime_error("Cannot read backup");
             const auto bytes=file.read(131073);
             auto backup=std::make_shared<loo_backup::Configuration>(loo_backup::decode(std::string_view(bytes.constData(),bytes.size())));
+#ifdef Q_OS_LINUX
+            if(bytes.startsWith("# Logi Options Open backup v1") &&
+               (bytes.contains(".exe]") || bytes.contains("scroll.smooth") || bytes.contains("Win+Ctrl+"))){
+                QString editor;
+                for(auto name:{"gnome-text-editor","kate","gedit","mousepad","kwrite"}){
+                    editor=QStandardPaths::findExecutable(QString::fromLatin1(name));
+                    if(!editor.isEmpty())break;
+                }
+                backup->mappings=loo_linux::import_windows(backup->mappings,editor.toStdString());
+            }
+#endif
             const bool hasSettings=std::any_of(backup->settings.begin(),backup->settings.end(),[](auto value){return value.has_value();});
             if(hasSettings&&(!backendRunning_||!confirmedSettings_.value("dpi").isDouble()))throw std::runtime_error("Connect the mouse and start its backend before importing device settings");
             if(backup->settings[0]&&!dpiChoices_.contains(*backup->settings[0]))throw std::runtime_error("Backup DPI is unsupported by this mouse");
@@ -1089,7 +1113,10 @@ private:
             profileBar_->addWidget(more);
         }
         if(pages_->currentIndex()==1 || pages_->currentIndex()==2){
-            auto* add=new QPushButton;add->setIcon(glyph("add"));add->setIconSize(QSize(27,27));add->setProperty("iconButton",true);add->setObjectName("openAddProfile");add->setAccessibleName(QStringLiteral("添加应用程序"));add->setToolTip(add->accessibleName());add->setFixedSize(48,48);
+            auto* add=new QPushButton;add->setIcon(glyph("add"));add->setIconSize(QSize(27,27));add->setProperty("iconButton",true);add->setObjectName("openAddProfile");add->setAccessibleName(QStringLiteral("添加应用程序"));add->setToolTip(add->accessibleName());
+            const bool showLabel=count==1 && width()>=1100;
+            if(showLabel)add->setText(add->accessibleName());
+            add->setFixedSize(showLabel?166:48,48);
             connect(add,&QPushButton::clicked,this,[this]{profileEditor_->setVisible(!profileEditor_->isVisible());profileName_->setFocus();});profileBar_->addWidget(add);
         }
     }
@@ -1270,13 +1297,8 @@ private:
         drawerLayout->addWidget(section);
         auto* filter=new QLineEdit;filter->setPlaceholderText(QStringLiteral("搜索动作或快捷键"));
         filter->setClearButtonEnabled(true);filter->setObjectName("filterActions");drawerLayout->addWidget(filter);
-        auto* choices=new QListWidget;
-        connect(filter,&QLineEdit::textChanged,this,[choices](const QString& query){
-            for(int i=0;i<choices->count();++i){
-                auto* row=choices->item(i);
-                row->setHidden(!(row->text()+" "+row->toolTip()).contains(query.trimmed(),Qt::CaseInsensitive));
-            }
-        });
+        auto* choices=new loo_ui::ActionList;
+        connect(filter,&QLineEdit::textChanged,choices,&loo_ui::ActionList::search);
         choices->setObjectName("actionChoices");
         choices->setStyleSheet("QListWidget{background:transparent;border:0;outline:0;}");
         choices->setMouseTracking(true);
@@ -1289,7 +1311,7 @@ private:
         auto* page = new QWidget;
         auto* form = new QFormLayout(page);
         form->setRowWrapPolicy(QFormLayout::WrapAllRows);form->setVerticalSpacing(20);
-        const QStringList suggestions{QStringLiteral("MouseMiddle"), QStringLiteral("MouseBack"),
+        const QStringList suggestions{QStringLiteral("Ctrl+X"),QStringLiteral("Ctrl+C"),QStringLiteral("Ctrl+V"),QStringLiteral("Ctrl+Z"),QStringLiteral("Ctrl+Y"),QStringLiteral("MouseMiddle"), QStringLiteral("MouseBack"),
             QStringLiteral("MouseForward"), QStringLiteral("WheelMode"), QStringLiteral("Super+Tab"),
             QStringLiteral("Super+D"), QStringLiteral("Super"), QStringLiteral("Ctrl+Alt+Left"),
             QStringLiteral("Ctrl+Alt+Right"), QStringLiteral("VolumeDown"), QStringLiteral("VolumeUp"),
@@ -1310,7 +1332,7 @@ private:
             auto* choice = new ChoiceBox(page);
             choice->setEditable(true);
             choice->setObjectName(QStringLiteral("binding_") + pair.first.toLower());
-            const QMap<QString,QString> actionNames{{"MouseMiddle",QStringLiteral("中键")},{"MouseBack",QStringLiteral("后退")},
+            const QMap<QString,QString> actionNames{{"Ctrl+X","剪切"},{"Ctrl+C","复制"},{"Ctrl+V","粘贴"},{"Ctrl+Z","撤销"},{"Ctrl+Y","重做"},{"MouseMiddle",QStringLiteral("中键")},{"MouseBack",QStringLiteral("后退")},
                 {"MouseForward",QStringLiteral("前进")},{"WheelMode",QStringLiteral("切换滚轮模式")},{"Lock",QStringLiteral("锁定")},{"Super+Tab",QStringLiteral("任务视图")},
                 {"Super+D",QStringLiteral("显示桌面")},{"Super",QStringLiteral("应用概览")},{"Ctrl+Alt+Left",QStringLiteral("上一个桌面")},
                 {"Ctrl+Alt+Right",QStringLiteral("下一个桌面")},{"VolumeDown",QStringLiteral("降低音量")},{"VolumeUp",QStringLiteral("提高音量")},
@@ -1375,19 +1397,76 @@ private:
                 {"播放 / 暂停",{"PlayPause"}},{"上一曲",{"PreviousTrack"}},{"下一曲",{"NextTrack"}},
                 {"上一个标签页",{"Ctrl+Shift+Tab"}},{"下一个标签页",{"Ctrl+Tab"}},{"切换应用",{"Alt+Tab"}},{"无动作",{"None"}}};
             auto add=[&](const Preset& p){append({p.name,{loo_ui::platform::actionShortcut(p.values.first())}});};
-            if(mode==1){for(const auto& p:actions)add(p);}
+            if(mode==1){
+                using List=loo_ui::ActionList;
+                choices->group("计算机功能");
+                auto entry=[&](QString name,QString command,QString symbol,QString picker={}){
+                    add({name,{command}});
+                    auto* row=choices->item(choices->count()-1);
+                    row->setData(List::Symbol,symbol);
+                    if(!picker.isEmpty())row->setData(List::Picker,picker);
+                };
+                entry("打开文件","Open","▤","file");
+                entry("打开文件夹","Open","▱","folder");
+                entry("打开应用程序","Open","⊞","app");
+                entry("撤销","Ctrl+Z","↶");entry("重做","Ctrl+Y","↷");
+                entry("复制","Ctrl+C","❐");entry("剪切","Ctrl+X","✂");entry("粘贴","Ctrl+V","▣");
+                choices->group("鼠标与系统");
+                const QStringList edits{"Ctrl+Z","Ctrl+Y","Ctrl+C","Ctrl+X","Ctrl+V"};
+                for(const auto& p:actions){
+                    const auto code=p.values.first();
+                    if(edits.contains(code))continue;
+                    if(code=="Mute")choices->group("媒体与窗口");
+                    entry(p.name,code,code.startsWith("Mouse")?"◉":code.contains("Volume")?"♫":"◇");
+                }
+            }
             else for(const auto& code:recommended[index])for(const auto& p:actions)if(p.values.first()==code)add(p);
         };
-        auto apply=[this,choices](QListWidgetItem* item){
-            const auto keys=choices->property("keys").toStringList(),values=item->data(Qt::UserRole).toStringList();
+        auto assign=[this,choices,filter](QListWidgetItem* item,const QStringList& keys){
+            using List=loo_ui::ActionList;
+            if(item->data(List::Group).toBool()){
+                item->setData(List::Collapsed,!item->data(List::Collapsed).toBool());
+                choices->search(filter->text());return;
+            }
+            auto values=item->data(Qt::UserRole).toStringList();
             if(keys.size()!=values.size())return;
             const auto profile=profile_->currentData().toString();
+            const auto picker=item->data(List::Picker).toString();
+            if(!picker.isEmpty()){
+                QFileDialog dialog(this,item->text());
+                dialog.setFileMode(picker=="folder"?QFileDialog::Directory:QFileDialog::ExistingFile);
+#ifdef LOGI_GUI_TEST
+                dialog.setOption(QFileDialog::DontUseNativeDialog);
+#endif
+                choices->clearSelection();
+                if(dialog.exec()!=QDialog::Accepted || dialog.selectedFiles().isEmpty())return;
+                const QFileInfo target(dialog.selectedFiles().first());
+                if(!target.exists() || target.isDir()!=(picker=="folder") || (picker=="app" && !target.isExecutable())){
+                    status_->setText("请选择有效的文件、文件夹或可执行程序。");return;
+                }
+                QString command="Open";
+#ifdef Q_OS_LINUX
+                if(picker=="app")command="Launch";
+#endif
+                const auto path=target.absoluteFilePath();
+                if(path.contains('\n')||path.contains('\r')||path.contains(';')||path.contains(");")){
+                    status_->setText("此路径含有动作序列分隔符，无法绑定。");return;
+                }
+                values[0]=command+"("+path+")";
+            }
             if(matchesPreset(globalBindings(draft_,profile),keys,values))return;
             for(int i=0;i<keys.size();++i)draft_=replaceGlobalBinding(draft_,keys[i],values[i],profile);
             setEditors(draft_);scheduleSave();
         };
+        auto apply=[assign,choices](QListWidgetItem* item){assign(item,choices->property("keys").toStringList());};
         connect(choices,&QListWidget::itemClicked,this,apply);
-        connect(choices,&QListWidget::itemActivated,this,apply);
+        choices->dropped=[this,assign,prefixes](QListWidgetItem* item,QPoint global){
+            auto* target=buttonCanvas_->childAt(buttonCanvas_->mapFromGlobal(global));
+            if(!target)return;
+            const int index=target->objectName().section('_',-1).toInt();
+            if(index<0 || index>=prefixes.size() || index==2)return;
+            assign(item,{prefixes[index]});
+        };
         connect(more,&QPushButton::clicked,this,[=,this]{render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt()==1?0:1);});
         connect(custom,&QPushButton::clicked,this,[=,this]{render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt()==2?0:2);});
         connect(smart,&QPushButton::clicked,this,[this,prefixes]{
@@ -2049,7 +2128,7 @@ private:
         if (!tray_) return;
         const QString daemonState = backendRunning_ ? QStringLiteral("后台运行中") : QStringLiteral("后台已停止");
         const QString text = lastDeviceSummary_ + QStringLiteral(" · ") + daemonState;
-        tray_->setToolTip(QStringLiteral("Logi Options Open · ") + text);
+        tray_->setToolTip(QStringLiteral("logi-option-open · ") + text);
         if (trayStatusAction_) trayStatusAction_->setText(text);
         if (trayStartAction_) trayStartAction_->setEnabled(!backendRunning_);
         if (trayStopAction_) trayStopAction_->setEnabled(backendRunning_);
@@ -2403,6 +2482,7 @@ int interactionTests() {
         !window.findChild<QComboBox*>(QStringLiteral("cloudProvider")) ||
         !window.findChild<QPushButton*>(QStringLiteral("cloudSyncNow")) ||
         !window.findChild<QPushButton*>(QStringLiteral("cloudSaveOptions"))) return 63;
+    if(!loo_ui::linux_panel::exerciseFolderSync())return 149;
 #endif
     const auto backupPath=directory.filePath(QStringLiteral("backup.ini"));
     // The real CLI validator may still be running on fast test desktops.
@@ -2480,6 +2560,44 @@ int interactionTests() {
     int visibleRows=0;
     for(int i=0;i<actions->count();++i)if(!actions->item(i)->isHidden())++visibleRows;
     if(visibleRows!=1)return 88;
+    filter->clear();
+    if(!pick("计算机功能") || !actions->findItems("复制",Qt::MatchExactly).first()->isHidden())return 108;
+    if(!pick("计算机功能") || actions->findItems("复制",Qt::MatchExactly).first()->isHidden())return 109;
+    if(!screenshot(window,"linux-computer-actions.png"))return 110;
+    auto bindingIs=[&](const QString& expected,const QString& key="0053"){
+        return await([&]{return globalBindings(readFile(path),testProfile).value(key)==expected;});
+    };
+    for(const auto& [caption,code]:QList<QPair<QString,QString>>{
+            {"撤销","Ctrl+Z"},{"重做","Ctrl+Y"},{"复制","Ctrl+C"},{"剪切","Ctrl+X"},{"粘贴","Ctrl+V"}}){
+        filter->setText(caption);
+        if(!pick(caption) || !bindingIs(code))return 111;
+    }
+    filter->setText("剪切");
+    const auto handleRect=actions->visualItemRect(actions->findItems("剪切",Qt::MatchExactly).first());
+    auto* dropTarget=tabs->widget(1)->findChild<QPushButton*>("hotspot_3");
+    const auto dest=actions->viewport()->mapFromGlobal(dropTarget->mapToGlobal(dropTarget->rect().center()));
+    QTest::mousePress(actions->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(16,handleRect.center().y()));
+    QTest::mouseMove(actions->viewport(),dest,60);
+    QTest::mouseRelease(actions->viewport(),Qt::LeftButton,Qt::NoModifier,dest);
+    if(!bindingIs("Ctrl+X","0056") || !bindingIs("Ctrl+V"))return 112;
+    for(const auto& [caption,target]:QList<QPair<QString,QString>>{
+            {"打开文件",path},{"打开文件夹",directory.path()},{"打开应用程序",QCoreApplication::applicationFilePath()}}){
+        filter->setText(caption);
+        QTimer::singleShot(0,&window,[target]{
+            auto* chooser=qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if(!chooser)return;
+            QTimer::singleShot(3000,chooser,&QDialog::reject);
+            if(QFileInfo(target).isDir())chooser->setDirectory(target);
+            else chooser->selectFile(target);
+            QTimer::singleShot(80,chooser,[chooser]{static_cast<QDialog*>(chooser)->accept();});
+        });
+        QString command="Open";
+#ifdef Q_OS_LINUX
+        if(caption=="打开应用程序")command="Launch";
+#endif
+        if(!pick(caption) || !bindingIs(command+"("+target+")"))return 113;
+    }
+    qInfo()<<"Computer actions: Chinese filter, collapse, five edits, drag to Forward, file, folder and application persisted";
     QTest::mouseClick(window.findChild<QPushButton*>("bindingCustom"),Qt::LeftButton);
     auto* mapping = window.findChild<QComboBox*>(QStringLiteral("binding_0053"));
     QTest::mouseClick(mapping->lineEdit(), Qt::LeftButton);

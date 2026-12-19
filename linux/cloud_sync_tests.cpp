@@ -196,6 +196,33 @@ int run_engine_tests() {
     check(applied_snapshot == two, "apply_downloaded_mappings did not persist package");
     check(fs::exists(fixture.root / "sync-backups"), "Recovery backup directory missing");
 
+    // Simulated mounted drive only. No real user file or provider is accessed.
+    Options isolated;
+    isolated.folder=fixture.root/"fake-mount";
+    const auto local=fixture.root/"portable.ini";
+    const std::string mixed="# UI smart.private {name:personal}\n[global]\n0053=A\n0052=TextHex(0041)\n"
+                            "0056=Open(/private/folder)\n00c4=Text(secret)\n[/private/app]\n0053=B\n";
+    std::ofstream(local)<<mixed;
+    const auto before=build_local_snapshot(local);
+    rejected([&]{synchronize(local,isolated,before);});
+    check(!fs::exists(isolated.folder),"Missing mount was silently created");
+    fs::create_directory(isolated.folder);
+    check(synchronize(local,isolated,before).status==Status::uploaded,"Portable upload failed");
+    const auto mounted=read_onedrive(isolated.folder);
+    const std::string safe(mounted.bytes.begin(),mounted.bytes.end());
+    check(loo_backup::decode(safe).mappings=="[global]\n0053=A\n","Private data leaked into portable package");
+    check(synchronize(local,isolated,before).status==Status::unchanged,"Portable baseline changed");
+    write_onedrive(isolated.folder,two,mounted);
+    const auto update=synchronize(local,isolated,before);
+    check(update.status==Status::download,"Expected portable update");
+    apply_downloaded_mappings(local,update.package,before);
+    const auto actual=build_local_snapshot(local);
+    const auto restored=loo_backup::decode(std::string(actual.begin(),actual.end())).mappings;
+    for(const auto* item:{"0053=B","TextHex(0041)","Text(secret)","Open(/private/folder)","[/private/app]","# UI smart.private"})
+        check(restored.find(item)!=std::string::npos,"Lost local-only setting on download");
+    acknowledge_download(local,isolated,update,actual);
+    check(synchronize(local,isolated,actual).status==Status::unchanged,"Merged private data changed baseline");
+
     // Symlink in synced folder is rejected
     const auto sym_root = fixture.root / "SymDrive";
     fs::create_directories(sym_root / "Logi Options Open");

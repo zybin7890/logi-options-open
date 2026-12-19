@@ -15,7 +15,7 @@
 
 namespace loo_linux {
 enum class Direction {tap,left,right,up,down};
-enum class Op {keys,wait,wheel_mode,scroll_x,scroll_y,open,text,ring,folder};
+enum class Op {keys,wait,wheel_mode,scroll_x,scroll_y,open,text,ring,folder,launch};
 struct Action {Op operation{Op::keys};std::vector<unsigned> keys;int value{};std::string text;};
 using Binding=std::pair<unsigned,Direction>;
 constexpr unsigned thumb=0x10000;
@@ -88,6 +88,12 @@ inline std::vector<Action> actions(std::string_view value) {
         else if(text.starts_with("Wait(") && text.ends_with(')')) {
             action.operation=Op::wait;action.value=static_cast<int>(number(text.substr(5,text.size()-6)));
             if(action.value<0 || action.value>60000) throw std::runtime_error("Wait must be 0..60000 ms");
+        } else if(text.starts_with("Launch(") && text.ends_with(')')) {
+            action.operation=Op::launch;
+            action.text=text.substr(7,text.size()-8);
+            if(action.text.empty() || action.text.front()!='/' || action.text.size()>4096 ||
+               action.text.find('\0')!=std::string::npos)
+                throw std::runtime_error("Launch needs an absolute executable path");
         } else if((text.starts_with("Open(") || text.starts_with("Text(")) && text.ends_with(')')) {
             action.operation=text.starts_with("Text(")?Op::text:Op::open;
             action.text=std::string(text.substr(5,text.size()-6));

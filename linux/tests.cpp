@@ -1,4 +1,5 @@
 #include "mapping.hpp"
+#include "import_windows.hpp"
 #include "hidpp.hpp"
 #include <iostream>
 using namespace loo_linux;
@@ -6,6 +7,10 @@ void require(bool value,const char* message){if(!value)throw std::runtime_error(
 template<class F> void rejects(F f){bool rejected=false;try{f();}catch(const std::exception&){rejected=true;}require(rejected,"Invalid input was accepted");}
 int main() {
     try {
+        const auto migrated=parse(import_windows("[global]\n0052=MouseMiddle\nscroll.smooth=1\n[chrome.exe]\nthumb.left=Ctrl+Shift+Tab\n[C:\\Apps\\firefox.exe]\nthumb.right=Ctrl+Tab\n[ring]\nNote=Open(notepad.exe)\n","/usr/bin/kate"));
+        require(migrated.profiles.contains("google-chrome") && migrated.profiles.contains("firefox") &&
+                migrated.ring.size()==1,"Windows backup migration");
+        rejects([]{import_windows("[C:\\A\\firefox.exe]\n[C:\\B\\firefox.exe]\n");});
         require(actions("ZoomIn").front().keys==std::vector<unsigned>{KEY_LEFTCTRL,KEY_EQUAL} &&
                 actions("ZoomOut").front().keys==std::vector<unsigned>{KEY_LEFTCTRL,KEY_MINUS},"Wheel zoom shortcuts");
         auto config=parse("[global]\n0053=MouseBack\n00C3=None\n00C3.left=Ctrl+Alt+Left\nthumb.left=VolumeDown\nthumb.speed=150\n");
@@ -39,6 +44,10 @@ int main() {
         rejects([]{parse("[global]\nthumb.up=VolumeUp");});
         rejects([]{parse("[global]\n0053=Wait(60001)");});
         rejects([]{parse("[global]\n0053=Open(--help)");});
+        rejects([]{parse("[global]\n0053=Launch(editor)");});
+        const auto application=actions("Launch(/opt/Test Editor/bin/edit)");
+        require(application.size()==1 && application.front().operation==Op::launch &&
+                application.front().text=="/opt/Test Editor/bin/edit","Launch preserves spaces");
         auto sequence=actions("Ctrl+C;Wait(40);Ctrl+V");
         require(sequence.size()==3 && sequence[1].value==40,"Sequence parser");
         require(gesture(19,-19,20)==Direction::tap,"Gesture threshold");

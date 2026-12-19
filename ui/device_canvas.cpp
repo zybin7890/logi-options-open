@@ -12,12 +12,12 @@
 
 namespace loo_ui {
 namespace {
-const QColor background("#1a1a1a"), surface("#151515"), accent("#00d8c6");
+const QColor background("#191919"), surface("#000000"), accent("#00dec9");
 struct Point { double x, y; int align, width; const char* caption; };
 constexpr std::array buttonPoints{
-    Point{.71,.15,1,86,"滚轮按钮"}, Point{.81,.34,1,86,"顶部按钮"},
-    Point{.55,.51,1,132,"拇指滚轮"}, Point{.35,.43,-1,86,"前进按钮"},
-    Point{.45,.60,0,86,"后退按钮"}, Point{.08,.58,-1,92,"拇指按钮"}};
+    Point{.71,.15,1,84,"滚轮按钮"}, Point{.81,.34,1,84,"顶部按钮"},
+    Point{.55,.51,1,92,"拇指滚轮"}, Point{.35,.43,-1,84,"前进按钮"},
+    Point{.45,.60,0,84,"后退按钮"}, Point{.08,.58,-1,88,"拇指按钮"}};
 constexpr std::array pointerPoints{
     Point{.73,.16,1,148,"滚轮"}, Point{.83,.54,1,135,"指针速度"},
     Point{.55,.51,-1,132,"拇指滚轮"}};
@@ -61,7 +61,7 @@ protected:
         }
         const QRectF box=QRectF(rect()).adjusted(1,1,-1,-1);
         p.setBrush(active?accent:surface);
-        p.setPen(QPen(hasFocus()||underMouse()?accent:QColor("#292929"),hasFocus()?2:1));
+        p.setPen(QPen(hasFocus()||underMouse()?accent:surface,hasFocus()?2:1));
         p.drawRoundedRect(box,3,3);
         const QColor ink=active?QColor("#001e1b"):QColor("#f5f5f5");
         p.setPen(ink);
@@ -108,9 +108,9 @@ void DeviceCanvas::setLabels(const QStringList& labels) {
     for(int i=0;i<cards_.size();++i) {
         auto* card=static_cast<ControlButton*>(cards_[i]);
         const auto caption=QString::fromUtf8(definitions[i].caption);
-        card->title=mode_==DeviceMode::Buttons?labels.value(i,defaults.value(i)):caption;
-        if(mode_==DeviceMode::Buttons && i==2)card->title.replace(QStringLiteral(" / "),QStringLiteral(" /\n"));
-        card->detail=mode_==DeviceMode::Buttons?caption:labels.value(i,QStringLiteral("未读取"));
+        card->title=caption;
+        card->detail=mode_==DeviceMode::Buttons?labels.value(i,defaults.value(i)):labels.value(i,QStringLiteral("未读取"));
+        if(mode_==DeviceMode::Buttons && i==5)card->detail.replace(QStringLiteral("手势 · "),QStringLiteral("手势\n"));
         const auto description=card->title+QStringLiteral("\n")+card->detail;
         for(auto* button:{cards_[i],pins_[i]}) {
             button->setText(description);button->setToolTip(description);
@@ -175,11 +175,17 @@ void DeviceCanvas::arrange() {
 }
 void DeviceCanvas::paintEvent(QPaintEvent*) {
     QPainter p(this);p.fillRect(rect(),background);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
-    if(!mouse_.isNull())p.drawPixmap(image_,mouse_,QRectF(mouse_.rect()));
-    for(int i=0;i<cards_.size();++i) {
-        const auto box=cards_[i]->geometry();
-        const QPointF edge(std::clamp(anchors_[i].x(),double(box.left()),double(box.right())),std::clamp(anchors_[i].y(),double(box.top()),double(box.bottom())));
-        p.setPen(QPen(i==selected_?accent:QColor("#494949"),1));p.drawLine(edge,anchors_[i]);
+    if(!mouse_.isNull()){
+        p.save();
+        p.translate(image_.center()+QPointF(image_.width()*.07,image_.height()*.16));
+        p.scale(image_.width()*.62,image_.height()*.54);
+        p.rotate(-16);
+        QRadialGradient shadow(0,0,1);
+        shadow.setColorAt(0,QColor(0,0,240));shadow.setColorAt(.68,QColor(0,0,185));
+        shadow.setColorAt(1,QColor(0,0,0));
+        p.setBrush(shadow);p.setPen(Qt::NoPen);p.drawEllipse(QPointF(),1.,1.);
+        p.restore();
+        p.drawPixmap(image_,mouse_,QRectF(mouse_.rect()));
     }
 }
 }
