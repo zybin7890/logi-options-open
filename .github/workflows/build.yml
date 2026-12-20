@@ -28,7 +28,7 @@ jobs:
           sudo modprobe uinput
           sudo ctest --test-dir build -R linux-uinput-kernel --output-on-failure -V --output-log build/test-evidence/kernel-input.log
       - name: Compare Qt input and startup on one display
-        run: xvfb-run -a -s '-screen 0 1280x900x24' python3 tests/compare-ui.py f045be8c02f4d8cee37aa3832af3d3b1fae01320 HEAD build/test-evidence/ui-performance.json
+        run: xvfb-run -a -s '-screen 0 1280x900x24' python3 tests/compare-ui.py a04f0e128b7c2fa6e4de05bf6ed895c4c81270ee HEAD build/test-evidence/ui-performance.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
