@@ -438,7 +438,7 @@ protected:
             }
             hex.closeSubpath();
             p.setBrush(QColor("#fbfbfb"));
-            p.setPen(QPen(QColor("#fbfbfb"),1.2,Qt::SolidLine,Qt::RoundJoin,Qt::RoundJoin));
+            p.setPen(QPen(QColor("#fbfbfb"),1.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
             p.drawPath(hex);
             QPainterPath bolt;
             bolt.moveTo(cx+1.2,cy-5.0);
