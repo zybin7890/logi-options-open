@@ -36,16 +36,16 @@ public:
     QString title,detail;
     bool active{};
     int cardWidth(int minimum) const {
-        QFont heading=font();heading.setWeight(QFont::DemiBold);heading.setPixelSize(15);
-        QFont body=font();body.setPixelSize(13);
+        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(13);
+        QFont body=font();body.setPixelSize(15);
         int width=minimum;
         for(const auto& line:title.split('\n'))width=std::max(width,QFontMetrics(heading).horizontalAdvance(line)+28);
         for(const auto& line:detail.split('\n'))width=std::max(width,QFontMetrics(body).horizontalAdvance(line)+28);
         return std::min(width,210);
     }
     int cardHeight(int width) const {
-        QFont heading=font();heading.setWeight(QFont::DemiBold);heading.setPixelSize(15);
-        QFont body=font();body.setPixelSize(13);
+        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(13);
+        QFont body=font();body.setPixelSize(15);
         const int titleHeight=std::min(QFontMetrics(heading).boundingRect(QRect(0,0,width-28,1000),Qt::TextWordWrap,title).height(),QFontMetrics(heading).height()*2);
         const int detailHeight=detail.isEmpty()?0:std::min(QFontMetrics(body).boundingRect(QRect(0,0,width-28,1000),Qt::TextWordWrap,detail).height(),QFontMetrics(body).height()*4)+5;
         return std::max(56,22+titleHeight+detailHeight);
@@ -65,13 +65,13 @@ protected:
         p.drawRoundedRect(box,3,3);
         const QColor ink=active?QColor("#001e1b"):QColor("#f5f5f5");
         p.setPen(ink);
-        QFont heading=font();heading.setWeight(QFont::DemiBold);heading.setPixelSize(15);p.setFont(heading);
+        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(13);p.setFont(heading);
         const QFontMetrics headingMetrics(heading);
         const int titleHeight=std::min(headingMetrics.boundingRect(QRect(0,0,width()-28,1000),Qt::TextWordWrap,title).height(),headingMetrics.height()*2);
         p.save();p.setClipRect(QRect(14,12,width()-28,titleHeight));
         p.drawText(QRect(14,12,width()-28,titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,title);p.restore();
-        QFont body=font();body.setPixelSize(13);p.setFont(body);
-        p.setPen(active?QColor("#003c35"):QColor("#c7c7c7"));
+        QFont body=font();body.setPixelSize(15);p.setFont(body);
+        p.setPen(active?QColor("#003c35"):QColor("#f5f5f5"));
         p.drawText(QRect(14,17+titleHeight,width()-28,height()-29-titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,detail);
     }
 private:
@@ -177,12 +177,12 @@ void DeviceCanvas::paintEvent(QPaintEvent*) {
     QPainter p(this);p.fillRect(rect(),background);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
     if(!mouse_.isNull()){
         p.save();
-        p.translate(image_.center()+QPointF(image_.width()*.07,image_.height()*.16));
-        p.scale(image_.width()*.62,image_.height()*.54);
+        p.translate(image_.center()+QPointF(image_.width()*.07,image_.height()*.10));
+        p.scale(image_.width()*.61,image_.height()*.53);
         p.rotate(-16);
         QRadialGradient shadow(0,0,1);
-        shadow.setColorAt(0,QColor(0,0,240));shadow.setColorAt(.68,QColor(0,0,185));
-        shadow.setColorAt(1,QColor(0,0,0));
+        shadow.setColorAt(0,QColor(0,0,0,230));shadow.setColorAt(.68,QColor(0,0,0,165));
+        shadow.setColorAt(1,QColor(0,0,0,0));
         p.setBrush(shadow);p.setPen(Qt::NoPen);p.drawEllipse(QPointF(),1.,1.);
         p.restore();
         p.drawPixmap(image_,mouse_,QRectF(mouse_.rect()));
