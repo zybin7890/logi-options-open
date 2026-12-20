@@ -196,7 +196,8 @@ public:
         column->setSpacing(0);
 
         auto* head = new QWidget(panel);
-        head->setStyleSheet(QStringLiteral("background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;"));
+        head->setObjectName(QStringLiteral("easyHead"));
+        head->setStyleSheet(QStringLiteral("QWidget#easyHead{background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;}"));
         auto* headLayout = new QVBoxLayout(head);
         headLayout->setContentsMargins(24, 18, 24, 16);
         headLayout->setSpacing(4);
@@ -211,8 +212,10 @@ public:
 
         for (unsigned slot = 1; slot <= 3; ++slot) {
             auto* row = new QWidget(panel);
-            row->setStyleSheet(slot < 3 ? QStringLiteral("background:#000000;border-bottom:1px solid #181818;")
-                                        : QStringLiteral("background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;"));
+            const auto rowName = QStringLiteral("easyRow%1").arg(slot);
+            row->setObjectName(rowName);
+            row->setStyleSheet(slot < 3 ? QStringLiteral("QWidget#%1{background:#000000;border-bottom:1px solid #181818;}").arg(rowName)
+                                        : QStringLiteral("QWidget#%1{background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;}").arg(rowName));
             auto* line = new QHBoxLayout(row);
             line->setContentsMargins(24, 12, 18, 12);
             line->setSpacing(16);

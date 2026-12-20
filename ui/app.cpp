@@ -819,7 +819,8 @@ public:
         profile_ = new ChoiceBox(central); profile_->setObjectName(QStringLiteral("profile"));
         profile_->addItem(QStringLiteral("全局设置"), QStringLiteral("global"));profile_->hide();
         profileEditor_=new QWidget(central);
-        profileEditor_->setStyleSheet("QWidget{background:#101010;border:1px solid #2e2e2e;border-radius:8px;}QLineEdit{background:#1c1c1c;border:1px solid #444;border-radius:5px;padding:7px 12px;}QLineEdit:focus{border-color:#00ead0;}");
+        profileEditor_->setObjectName(QStringLiteral("profileEditor"));
+        profileEditor_->setStyleSheet("QWidget#profileEditor{background:#101010;border:1px solid #2e2e2e;border-radius:8px;}QWidget#profileEditor QLineEdit{background:#1c1c1c;border:1px solid #444;border-radius:5px;padding:7px 12px;}QWidget#profileEditor QLineEdit:focus{border-color:#00ead0;}");
         auto* profiles=new QHBoxLayout(profileEditor_);
         profiles->setContentsMargins(14,10,14,10);profiles->setSpacing(10);
         profiles->addStretch();
@@ -887,20 +888,24 @@ public:
         auto* column=new QVBoxLayout(panel);
         column->setContentsMargins(0,0,0,0);column->setSpacing(0);
         auto* easyHead=new QWidget(panel);
-        easyHead->setStyleSheet("background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;");
+        easyHead->setObjectName("easyHead");
+        easyHead->setStyleSheet("QWidget#easyHead{background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;}");
         auto* easyHeadLayout=new QVBoxLayout(easyHead);
         easyHeadLayout->setContentsMargins(28,22,28,20);easyHeadLayout->setSpacing(6);
         auto* easyTitle=new QLabel(QStringLiteral("Easy-Switch"),easyHead);
-        easyTitle->setStyleSheet("color:#fbfbfb;font-size:22px;font-weight:700;background:transparent;");
+        easyTitle->setStyleSheet("color:#fbfbfb;font-size:22px;font-weight:700;background:transparent;border:0;");
         auto* easySub=new QLabel(QStringLiteral("按下 Easy-Switch 按钮，在已配对电脑之间切换。"),easyHead);
         easySub->setWordWrap(true);
-        easySub->setStyleSheet("color:#c6c6c6;font-size:13px;background:transparent;");
+        easySub->setStyleSheet("color:#c6c6c6;font-size:13px;background:transparent;border:0;");
         easyHeadLayout->addWidget(easyTitle);easyHeadLayout->addWidget(easySub);
         column->addWidget(easyHead);
         QList<QLabel*> badges,descriptions;
         for(int n=1;n<=3;++n){
             auto* row=new QWidget(panel);
-            row->setStyleSheet(n<3?"background:#000000;border-bottom:1px solid #181818;":"background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;");
+            const auto rowName=QStringLiteral("easyRow%1").arg(n);
+            row->setObjectName(rowName);
+            row->setStyleSheet(n<3?QStringLiteral("QWidget#%1{background:#000000;border-bottom:1px solid #181818;}").arg(rowName)
+                                  :QStringLiteral("QWidget#%1{background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;}").arg(rowName));
             auto* line=new QHBoxLayout(row);line->setContentsMargins(28,16,22,16);line->setSpacing(20);
             auto* badge=new QLabel(QString::number(n),row);badge->setFixedSize(38,38);badge->setAlignment(Qt::AlignCenter);
             auto* description=new QLabel(row);description->setTextFormat(Qt::PlainText);description->setWordWrap(true);
@@ -955,13 +960,14 @@ public:
         auto* stageRow=new QHBoxLayout;stageRow->setSpacing(14);stageRow->addStretch();
         auto makeScreenBox=[flowCard](const QString& name,const QString& sub,bool primary){
             auto* box=new QWidget(flowCard);box->setFixedSize(210,126);
-            box->setStyleSheet(primary?"background:#102926;border:2px solid #00ead0;border-radius:8px;":
-                "background:#141414;border:1px dashed #4a4a4a;border-radius:8px;");
+            box->setObjectName(primary?QStringLiteral("flowLocalBox"):QStringLiteral("flowPeerBox"));
+            box->setStyleSheet(primary?"QWidget#flowLocalBox{background:#102926;border:2px solid #00ead0;border-radius:8px;}":
+                "QWidget#flowPeerBox{background:#141414;border:1px dashed #4a4a4a;border-radius:8px;}");
             auto* bl=new QVBoxLayout(box);bl->setAlignment(Qt::AlignCenter);
             auto* n=new QLabel(name,box);n->setAlignment(Qt::AlignCenter);
-            n->setStyleSheet(primary?"color:#fbfbfb;font-size:15px;font-weight:700;background:transparent;":"color:#c6c6c6;font-size:14px;background:transparent;");
+            n->setStyleSheet(primary?"color:#fbfbfb;font-size:15px;font-weight:700;background:transparent;border:none;":"color:#c6c6c6;font-size:14px;background:transparent;border:none;");
             auto* s=new QLabel(sub,box);s->setAlignment(Qt::AlignCenter);
-            s->setStyleSheet("color:#9a9a9a;font-size:12px;background:transparent;");
+            s->setStyleSheet("color:#9a9a9a;font-size:12px;background:transparent;border:none;");
             bl->addWidget(n);bl->addWidget(s);return box;
         };
         stageRow->addWidget(makeScreenBox(QSysInfo::machineHostName(),QStringLiteral("本机 · 在线"),true));
