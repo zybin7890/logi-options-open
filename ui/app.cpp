@@ -521,6 +521,8 @@ public:
         :QPushButton(text,parent),iconName_(std::move(iconName)) {
         setCheckable(true);
         setProperty("navigation",true);
+        QFont f=font();f.setPixelSize(13);f.setWeight(QFont::Bold);setFont(f);
+        setStyleSheet(QStringLiteral("QPushButton[navigation=true]{font-size:13px;font-weight:700;padding:0;border:0;background:transparent;}"));
         setIcon(glyph(iconName_));
         setIconSize(QSize(22,22));
         setCursor(Qt::PointingHandCursor);
