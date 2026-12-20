@@ -107,9 +107,16 @@ QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
     else if(name=="smart") {QPainterPath path;path.moveTo(18,4);path.lineTo(8,18);path.lineTo(15,18);path.lineTo(13,28);path.lineTo(25,13);path.lineTo(18,13);path.closeSubpath();p.drawPath(path);}
     else if(name=="ring"){p.drawEllipse(QPointF(16,16),5,5);for(const auto point:{QPoint(16,4),QPoint(28,16),QPoint(16,28),QPoint(4,16)})p.drawEllipse(point,2,2);}
     else if(name=="refresh"){p.drawArc(QRectF(6,6,20,20),35*16,285*16);p.drawLine(25,5,25,12);p.drawLine(25,12,18,12);}
-    else if(name=="buttons"){p.drawRoundedRect(QRectF(8,4,16,24),7,7);p.drawLine(16,5,16,15);p.drawLine(9,15,23,15);}
-    else if(name=="pointer"){QPainterPath path;path.moveTo(7,5);path.lineTo(10,27);path.lineTo(16,20);path.lineTo(24,22);path.closeSubpath();p.drawPath(path);}
-    else if(name=="easy"){p.drawRoundedRect(QRectF(5,7,22,18),4,4);p.drawLine(11,12,11,20);p.drawLine(16,12,16,20);p.drawLine(21,12,21,20);}
+    else if(name=="buttons"){
+        for(int x:{8,16,24})p.drawEllipse(QPointF(x,10),2.5,2.5);
+        p.drawRoundedRect(QRectF(4,18,24,6),3,3);
+    }
+    else if(name=="pointer"){p.drawRoundedRect(QRectF(8,3,16,26),8,8);p.drawLine(16,9,16,14);}
+    else if(name=="easy"){
+        p.drawRoundedRect(QRectF(6,5,20,14),2,2);
+        p.drawLine(16,19,16,23);p.drawLine(10,23,22,23);
+        for(int x:{5,16,27})p.drawEllipse(QPointF(x,27),1.4,1.4);
+    }
     else if(name=="flow"){p.drawRoundedRect(QRectF(3,7,14,13),2,2);p.drawRoundedRect(QRectF(15,12,14,13),2,2);p.drawLine(7,24,13,24);}
     else if(name=="settings"){p.drawEllipse(QPointF(16,16),7,7);p.drawEllipse(QPointF(16,16),2.5,2.5);for(int i=0;i<8;++i){p.save();p.translate(16,16);p.rotate(i*45);p.drawLine(0,9,0,12);p.restore();}}
     else {p.drawRoundedRect(QRectF(5,5,22,22),4,4);p.drawLine(5,11,27,11);}
@@ -311,6 +318,26 @@ protected:
         p.rotate(arrow_.currentValue().toReal());
         p.setPen(QPen(QColor(hasFocus()?"#30e2d0":"#c8c8c8"),1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         p.drawPolyline(QPolygonF{{-5,-2},{0,3},{5,-2}});
+    }
+};
+
+class SensitivityBox final : public QSpinBox {
+    const QList<int>& values_;
+public:
+    SensitivityBox(QWidget* parent,const QList<int>& values):QSpinBox(parent),values_(values){
+        setButtonSymbols(QAbstractSpinBox::NoButtons);
+        setAlignment(Qt::AlignCenter);
+        setAccessibleName(QStringLiteral("指针速度 DPI"));
+        setObjectName("pointerDpi");
+    }
+protected:
+    void stepBy(int steps) override {
+        if(values_.isEmpty()){QSpinBox::stepBy(steps);return;}
+        const auto pos=std::lower_bound(values_.begin(),values_.end(),value());
+        int index=int(pos-values_.begin());
+        if(steps>0 && pos!=values_.end() && *pos!=value())--index;
+        setValue(values_[std::clamp(index+steps,0,int(values_.size())-1)]);
+        selectAll();
     }
 };
 
@@ -541,7 +568,9 @@ public:
         addProfile->setObjectName(QStringLiteral("addProfile")); profiles->addWidget(addProfile);
         layout->addWidget(profileEditor_);profileEditor_->hide();
         auto* body=new QHBoxLayout;body->setSpacing(12);layout->addLayout(body,1);
-        auto* navigationWidget=new QWidget;navigation_=navigationWidget;navigationWidget->setFixedWidth(174);auto* navigation=new QVBoxLayout(navigationWidget);navigation->setContentsMargins(0,0,0,0);navigation->setSpacing(15);navigation->addStretch();body->addWidget(navigationWidget);
+        auto* navigationWidget=new QWidget;navigation_=navigationWidget;
+        navigationWidget->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Preferred);
+        auto* navigation=new QVBoxLayout(navigationWidget);navigation->setContentsMargins(0,0,12,0);navigation->setSpacing(15);navigation->addStretch();body->addWidget(navigationWidget);
         auto* tabs = new QTabWidget(central);
         tabs->setObjectName(QStringLiteral("pages"));
         tabs->tabBar()->hide();pages_=tabs;
@@ -761,8 +790,10 @@ public:
             const QString iconName=index==1?"buttons":index==0?"pointer":index==5?"easy":index==6?"flow":"settings";
             button->setIcon(glyph(iconName));button->setIconSize(QSize(23,23));
             connect(button,&QPushButton::toggled,this,[button,iconName](bool on){button->setIcon(glyph(iconName,QColor(on?"#101010":"#eeeeee")));});
-            button->setProperty("navigation",true);button->setCheckable(true);button->setFixedWidth(index==5?148:index==0?132:index==6?104:90);button->setMinimumHeight(42);
-            navGroup->addButton(button,index);navigation->addWidget(button);
+            button->setProperty("navigation",true);button->setCheckable(true);
+            button->setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Fixed);
+            button->setMinimumHeight(42);
+            navGroup->addButton(button,index);navigation->addWidget(button,0,Qt::AlignLeft);
             connect(button,&QPushButton::clicked,this,[this,index]{pages_->setCurrentIndex(index);});
         }
         navigation->addStretch();
@@ -1183,13 +1214,21 @@ private:
         slider_ = new QSlider(Qt::Horizontal, dpiRow);
         slider_->setMinimumHeight(30);
         dpiUnavailable_=new QLabel(QStringLiteral("未读取"),dpiRow);
-        dpi_ = new QSpinBox(dpiRow);
+        dpi_ = new SensitivityBox(dpiRow,dpiChoices_);
         dpi_->setRange(100, 8000);
-        dpi_->setSuffix(QStringLiteral(" DPI"));
+        dpi_->setStyleSheet("QSpinBox#pointerDpi{background:#222;color:#fafafa;border:1px solid #505050;border-radius:7px;padding:6px 12px;font-size:16px;}QSpinBox#pointerDpi:focus{border-color:#00dec9;}");
+        dpi_->setMinimumWidth(84);
         dpi_->setKeyboardTracking(false);
         dpi_->setEnabled(false); slider_->setEnabled(false);
-        dpiLayout->addWidget(slider_, 1); dpiLayout->addWidget(dpi_);dpiLayout->addWidget(dpiUnavailable_);dpi_->hide();
-        form->addRow(QStringLiteral("指针速度"), dpiRow);
+        auto* valueLayout=new QVBoxLayout;
+        valueLayout->setSpacing(14);
+        auto* readout=new QHBoxLayout;
+        readout->addWidget(new QLabel(QStringLiteral("指针速度")));readout->addStretch();
+        readout->addWidget(dpi_);readout->addWidget(dpiUnavailable_);
+        readout->addSpacing(6);readout->addWidget(new QLabel("DPI"));
+        valueLayout->addLayout(readout);valueLayout->addWidget(slider_);dpiLayout->addLayout(valueLayout);
+        dpi_->hide();
+        form->addRow(dpiRow);
         auto* speedRow=new QWidget(group);
         auto* speedLayout=new QHBoxLayout(speedRow);speedLayout->setContentsMargins(0,0,0,0);
         thumbSpeed_=new QSlider(Qt::Horizontal,speedRow);thumbSpeed_->setObjectName("thumbSpeed");
@@ -1254,7 +1293,16 @@ private:
             dpi_->setValue(dpiChoices_[index]);
             setSetting(QStringLiteral("dpi"), dpiChoices_[index]);
         });
-        connect(dpi_, &QSpinBox::valueChanged, this, [this](int value) { setSetting(QStringLiteral("dpi"), value); });
+        connect(dpi_, &QSpinBox::valueChanged, this, [this](int value) {
+            if(loading_)return;
+            if(!dpiChoices_.isEmpty()){
+                const auto nearest=std::min_element(dpiChoices_.cbegin(),dpiChoices_.cend(),
+                    [value](int a,int b){return qAbs(a-value)<qAbs(b-value);});
+                QSignalBlocker input(dpi_),track(slider_);
+                value=*nearest;dpi_->setValue(value);slider_->setValue(int(nearest-dpiChoices_.cbegin()));
+            }
+            setSetting(QStringLiteral("dpi"),value);
+        });
         layout->addWidget(group);
 
         layout->addStretch();
@@ -2383,6 +2431,21 @@ int selfTest() {
         window.findChild<QPushButton*>("nav1")->click();
         if(!save("preview-buttons.png"))return 9;
         auto* tabs=window.findChild<QTabWidget*>("pages");
+        for(auto name:{"nav0","nav1","nav5","nav6","nav7"}){
+            auto* nav=window.findChild<QPushButton*>(name);
+            if(!nav || nav->width()<nav->fontMetrics().horizontalAdvance(nav->text())+nav->iconSize().width()+24)return 11;
+        }
+        window.findChild<QPushButton*>("nav0")->click();
+        tabs->widget(0)->findChild<QPushButton*>("hotspot_1")->click();
+        QEventLoop settled;
+        QTimer::singleShot(240,&settled,&QEventLoop::quit);
+        settled.exec();
+        auto* input=window.findChild<QSpinBox*>("pointerDpi");
+        if(!input || !input->isVisible() || input->buttonSymbols()!=QAbstractSpinBox::NoButtons)return 12;
+        input->stepUp();if(input->value()!=3200)return 13;
+        input->stepDown();if(input->value()!=1600 || !save("preview-dpi.png"))return 14;
+        window.findChild<QPushButton*>("closePointerDrawer")->click();
+        window.findChild<QPushButton*>("nav1")->click();
         tabs->widget(1)->findChild<QPushButton*>("hotspot_2")->click();
         QEventLoop loop;
         QTimer::singleShot(250,&loop,&QEventLoop::quit);
