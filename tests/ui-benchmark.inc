@@ -22,10 +22,10 @@
     click(ui.findChild<QPushButton*>("nav1"));
     QTest::qWait(220);
     auto* tab=ui.findChild<QTabWidget*>("pages")->widget(1);
-    auto* actions=tab->findChild<QListWidget*>("actionChoices");
-    auto* field=tab->findChild<QLineEdit*>("filterActions");
+    auto* actions=ui.findChild<QListWidget*>("actionChoices");
+    auto* field=ui.findChild<QLineEdit*>("filterActions");
     auto* back=tab->findChild<QPushButton*>("hotspot_4");
-    auto* more=tab->findChild<QPushButton*>("bindingMore");
+    auto* more=ui.findChild<QPushButton*>("bindingMore");
     QElapsedTimer clock;
     auto open=[&]{
         clock.start();
@@ -36,7 +36,7 @@
     };
     const auto first=open();
     QTest::qWait(220);
-    click(tab->findChild<QPushButton*>("closeButtonDrawer"));
+    click(ui.findChild<QPushButton*>("closeButtonDrawer"));
     QTest::qWait(220);
     const auto again=open();
     QTest::qWait(220);

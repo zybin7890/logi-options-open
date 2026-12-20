@@ -137,14 +137,14 @@ QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
         for(int x:{8,16,24})p.drawEllipse(QPointF(x,10.5),2.4,2.4);
         p.drawRoundedRect(QRectF(4.5,18.5,23,5.5),2.75,2.75);
     }
-    else if(name=="pointer"){p.drawRoundedRect(QRectF(8.5,3.5,15,25),7.5,7.5);p.drawLine(16,8.5,16,13.5);}
+    else if(name=="pointer"){p.drawRoundedRect(QRectF(8.5,3.5,15,25),7.5,7.5);p.drawLine(QPointF(16,8.5),QPointF(16,13.5));}
     else if(name=="easy"){
         p.drawRoundedRect(QRectF(4.5,6.5,18,13),2.2,2.2);
-        p.drawLine(13.5,19.5,13.5,23.5);p.drawLine(8.5,23.5,18.5,23.5);
+        p.drawLine(QPointF(13.5,19.5),QPointF(13.5,23.5));p.drawLine(QPointF(8.5,23.5),QPointF(18.5,23.5));
         p.drawRoundedRect(QRectF(23.5,13.5,5,10),1.4,1.4);
         p.drawEllipse(QPointF(26,17),0.8,0.8);
     }
-    else if(name=="flow"){p.drawRoundedRect(QRectF(3.5,7,14,12.5),2,2);p.drawRoundedRect(QRectF(14.5,12.5,14,12.5),2,2);p.drawLine(7,23.5,13,23.5);}
+    else if(name=="flow"){p.drawRoundedRect(QRectF(3.5,7,14,12.5),2,2);p.drawRoundedRect(QRectF(14.5,12.5,14,12.5),2,2);p.drawLine(QPointF(7,23.5),QPointF(13,23.5));}
     else if(name=="settings"){
         // Official rounded gear (used on Home top-right)
         QPainterPath gear;
@@ -163,9 +163,9 @@ QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
     }
     else if(name=="settings-bars"){
         // Official Device sidebar Settings icon: 3 horizontal bars
-        p.drawLine(7,10.5,25,10.5);
-        p.drawLine(7,16,25,16);
-        p.drawLine(7,21.5,19,21.5);
+        p.drawLine(QPointF(7,10.5),QPointF(25,10.5));
+        p.drawLine(QPointF(7,16),QPointF(25,16));
+        p.drawLine(QPointF(7,21.5),QPointF(19,21.5));
     }
     else if(name=="copy"){
         p.drawRoundedRect(QRectF(11,10,13,15),2,2);
@@ -176,11 +176,11 @@ QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
     else if(name=="tpl-copy"){p.drawRoundedRect(QRectF(11,10,14,16),2,2);p.drawPolyline(QPolygonF{{8.5,21},{6.5,21},{6.5,6},{20.5,6},{20.5,8}});}
     else if(name=="tpl-save"){p.drawRoundedRect(QRectF(6,6,20,20),2.5,2.5);p.drawRect(QRectF(10,6,12,7));p.drawRect(QRectF(10,18,12,8));}
     else if(name=="tpl-code"){p.drawPolyline(QPolygonF{{11,11},{6,16},{11,21}});p.drawPolyline(QPolygonF{{21,11},{26,16},{21,21}});p.drawLine(18,9,14,23);}
-    else if(name=="tpl-search"){p.drawEllipse(QPointF(14.5,14.5),7,7);p.drawLine(19.5,19.5,25.5,25.5);}
-    else if(name=="tpl-zoom"){p.drawEllipse(QPointF(14.5,14.5),7,7);p.drawLine(19.5,19.5,25.5,25.5);p.drawLine(14.5,11.5,14.5,17.5);p.drawLine(11.5,14.5,17.5,14.5);}
+    else if(name=="tpl-search"){p.drawEllipse(QPointF(14.5,14.5),7,7);p.drawLine(QPointF(19.5,19.5),QPointF(25.5,25.5));}
+    else if(name=="tpl-zoom"){p.drawEllipse(QPointF(14.5,14.5),7,7);p.drawLine(QPointF(19.5,19.5),QPointF(25.5,25.5));p.drawLine(QPointF(14.5,11.5),QPointF(14.5,17.5));p.drawLine(QPointF(11.5,14.5),QPointF(17.5,14.5));}
     else if(name=="tpl-media"){p.drawPolyline(QPolygonF{{7,13},{12,13},{17,8},{17,24},{12,19},{7,19},{7,13}});p.drawArc(QRectF(17,11,6,10),-60*16,120*16);}
     else if(name=="tpl-ai"){QPainterPath s;s.moveTo(16,4);s.quadTo(17.5,14.5,28,16);s.quadTo(17.5,17.5,16,28);s.quadTo(14.5,17.5,4,16);s.quadTo(14.5,14.5,16,4);p.drawPath(s);}
-    else if(name=="tpl-git"){p.drawEllipse(QPointF(10,9),2.5,2.5);p.drawEllipse(QPointF(22,9),2.5,2.5);p.drawEllipse(QPointF(10,23),2.5,2.5);p.drawLine(10,11.5,10,20.5);p.drawLine(22,11.5,10,20.5);}
+    else if(name=="tpl-git"){p.drawEllipse(QPointF(10,9),2.5,2.5);p.drawEllipse(QPointF(22,9),2.5,2.5);p.drawEllipse(QPointF(10,23),2.5,2.5);p.drawLine(QPointF(10,11.5),QPointF(10,20.5));p.drawLine(QPointF(22,11.5),QPointF(10,20.5));}
     else if(name=="tpl-win"){p.drawRoundedRect(QRectF(4.5,8,15,12),2,2);p.drawRoundedRect(QRectF(12.5,13,15,12),2,2);}
     else if(name=="tpl-bolt"){QPainterPath path;path.moveTo(18,4);path.lineTo(8,18);path.lineTo(15,18);path.lineTo(13,28);path.lineTo(25,13);path.lineTo(18,13);path.closeSubpath();p.drawPath(path);}
     else {p.drawRoundedRect(QRectF(5,5,22,22),4,4);p.drawLine(5,11,27,11);}
