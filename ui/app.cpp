@@ -977,7 +977,10 @@ public:
         auto* flowEdgeRow=new QHBoxLayout;
         flowEdgeRow->addWidget(new QLabel(QStringLiteral("切换边缘"),flowCard));
         auto* flowEdge=new ChoiceBox(flowCard);flowEdge->setObjectName("flowEdge");
-        flowEdge->addItems({QStringLiteral("right"),QStringLiteral("left"),QStringLiteral("top"),QStringLiteral("bottom")});
+        flowEdge->addItem(QStringLiteral("右"),QStringLiteral("right"));
+        flowEdge->addItem(QStringLiteral("左"),QStringLiteral("left"));
+        flowEdge->addItem(QStringLiteral("上"),QStringLiteral("top"));
+        flowEdge->addItem(QStringLiteral("下"),QStringLiteral("bottom"));
         flowEdge->setEnabled(false);
         flowEdgeRow->addWidget(flowEdge);flowEdgeRow->addStretch();
         flowCardLayout->addLayout(flowEdgeRow);
@@ -1612,7 +1615,7 @@ private:
         dpiUnavailable_=new QLabel(QStringLiteral("未读取"),dpiRow);
         dpi_ = new SensitivityBox(dpiRow,dpiChoices_);
         dpi_->setRange(100, 8000);
-        dpi_->setStyleSheet("QSpinBox#pointerDpi{background:#222;color:#fafafa;border:1px solid #505050;border-radius:7px;padding:6px 12px;font-size:16px;}QSpinBox#pointerDpi:focus{border-color:#00dec9;}");
+        dpi_->setStyleSheet("QSpinBox#pointerDpi{background:#222;color:#fafafa;border:1px solid #505050;border-radius:7px;padding:6px 12px;font-size:16px;selection-background-color:#163531;selection-color:#fafafa;}QSpinBox#pointerDpi:focus{border-color:#00ead0;}");
         dpi_->setMinimumWidth(84);
         dpi_->setKeyboardTracking(false);
         dpi_->setEnabled(false); slider_->setEnabled(false);
@@ -2044,12 +2047,12 @@ private:
         create->setCursor(Qt::PointingHandCursor);
         create->setStyleSheet("QPushButton{background:#00ead0;color:#000000;border:0;border-radius:6px;padding:10px 22px;font-weight:600;}QPushButton:hover{background:#03dbc3;}");
         bar->addWidget(create);
-        auto* banner=new QWidget;auto* note=new QHBoxLayout(banner);note->setContentsMargins(20,14,14,14);
+        auto* banner=new QWidget;banner->setObjectName("smartBanner");auto* note=new QHBoxLayout(banner);note->setContentsMargins(20,14,14,14);
         auto* tip=new QLabel;tip->setWordWrap(true);tip->setTextFormat(Qt::PlainText);
-        banner->setStyleSheet("QWidget{background:#00ead0;color:#000000;border:0;border-radius:8px;font-size:14px;}QLabel{background:transparent;color:#000000;font-weight:500;}");
+        banner->setStyleSheet("QWidget#smartBanner{background:#102926;border:1px solid #00ead0;border-radius:8px;font-size:14px;}QWidget#smartBanner QLabel{background:transparent;color:#fbfbfb;font-weight:500;border:0;}");
         auto* dismiss=new QPushButton("×");dismiss->setFixedSize(32,32);dismiss->setAccessibleName("关闭提示");
         dismiss->setCursor(Qt::PointingHandCursor);
-        dismiss->setStyleSheet("QPushButton{background:transparent;color:#000000;border:0;border-radius:16px;font-size:18px;padding:0;}QPushButton:hover{background:rgba(0,0,0,0.14);}");
+        dismiss->setStyleSheet("QPushButton{background:transparent;color:#c6c6c6;border:0;border-radius:16px;font-size:18px;padding:0;}QPushButton:hover{color:#00ead0;background:rgba(0,234,208,0.14);}");
         note->addWidget(tip,1);note->addWidget(dismiss,0,Qt::AlignTop);banner->setMinimumHeight(82);
         connect(dismiss,&QPushButton::clicked,banner,&QWidget::hide);
         content->addWidget(banner);
@@ -2901,6 +2904,11 @@ int selfTest() {
         input->stepUp();if(input->value()!=3200)return 13;
         input->stepDown();if(input->value()!=1600)return 14;
         input->setValue(5000);
+        // Simulate hardware confirmation so the preview reflects synchronized input + callout.
+        window.applyStatus(QJsonObject{{QStringLiteral("device"), QStringLiteral("Fixture mouse")},
+            {QStringLiteral("battery"), 95}, {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200, 4000, 5000, 8000}},
+            {QStringLiteral("settings"), QJsonObject{{QStringLiteral("dpi"), 5000},
+                {QStringLiteral("smartshift"), 25}, {QStringLiteral("hires"), 1}, {QStringLiteral("invert"), 0}}}});
         if(input->value()!=5000 || !save("preview-dpi.png"))return 17;
         mode->click();
         if(input->value()!=4000 || input->isVisible())return 18;
