@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets.hpp"
 #include "../flow/flow_lan.hpp"
 #include "../linux/config_sync_linux.hpp"
 #include "../linux/ui_prefs.hpp"
@@ -23,9 +24,11 @@
 #include <QListWidget>
 #include <QMetaObject>
 #include <QMimeData>
+#include <QPainter>
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QSpinBox>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -83,6 +86,89 @@ inline bool sendHudNotification(const QString& title, const QString& body,
     return false;
 }
 
+class UndersideRender final : public QWidget {
+    QPixmap image_;
+    int activeSlot_{1};
+public:
+    explicit UndersideRender(QWidget* parent=nullptr):QWidget(parent),image_(loo_ui::assetPixmap(QStringLiteral("back.png"))) {
+        setFixedSize(268,396);
+    }
+    void setActiveSlot(int slot) {
+        if(activeSlot_==slot)return;
+        activeSlot_=slot;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if(image_.isNull())return;
+        const QRectF dst(8,8,width()-16,height()-16);
+        p.save();
+        p.translate(dst.center()+QPointF(12,16));
+        p.scale(dst.width()*.52,dst.height()*.47);
+        QRadialGradient shadow(0,0,1);
+        shadow.setColorAt(0,QColor(0,0,0,165));
+        shadow.setColorAt(.65,QColor(0,0,0,85));
+        shadow.setColorAt(1,QColor(0,0,0,0));
+        p.setBrush(shadow);p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(),1.,1.);
+        p.restore();
+        p.drawPixmap(dst,image_,QRectF(image_.rect()));
+        const QPointF btn(dst.left()+dst.width()*.425, dst.top()+dst.height()*.748);
+        p.setPen(QPen(QColor("#00ead0"),2.0));
+        p.setBrush(QColor(0,234,208,65));
+        p.drawEllipse(btn,10,10);
+        if(activeSlot_>=1 && activeSlot_<=3) {
+            constexpr double xs[3]{.382,.425,.468};
+            const QPointF led(dst.left()+dst.width()*xs[activeSlot_-1], dst.top()+dst.height()*.695);
+            p.setPen(QPen(QColor("#fbfbfb"),1.4));
+            p.setBrush(QColor(0,234,208,90));
+            p.drawEllipse(led,6,6);
+        }
+    }
+};
+
+class FlowStage final : public QWidget {
+    QString localName_, peerName_, edge_{QStringLiteral("right")};
+    bool peerOnline_{false};
+public:
+    explicit FlowStage(QWidget* parent=nullptr):QWidget(parent) {
+        setMinimumHeight(148);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+    }
+    void setState(const QString& local, const QString& peer, const QString& edge, bool online) {
+        localName_=local;peerName_=peer;edge_=edge;peerOnline_=online;update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        const bool vertical=(edge_==QStringLiteral("top") || edge_==QStringLiteral("bottom"));
+        const int cw=vertical?190:196, ch=vertical?60:112, gap=18;
+        const int totalW=vertical?cw:(cw*2+gap), totalH=vertical?(ch*2+gap):ch;
+        const int ox=(width()-totalW)/2, oy=(height()-totalH)/2;
+        QRect localRect(ox,oy,cw,ch), peerRect(ox,oy,cw,ch);
+        if(edge_==QStringLiteral("right")) peerRect.translate(cw+gap,0);
+        else if(edge_==QStringLiteral("left")) localRect.translate(cw+gap,0);
+        else if(edge_==QStringLiteral("bottom")) peerRect.translate(0,ch+gap);
+        else localRect.translate(0,ch+gap);
+        auto drawBox=[&](const QRect& r,const QString& title,const QString& sub,bool primary,bool online){
+            p.setBrush(primary?QColor("#102926"):online?QColor("#171717"):QColor("#121212"));
+            p.setPen(QPen(primary?QColor("#00ead0"):online?QColor("#595b5b"):QColor("#3c3c3c"),
+                          primary?2.0:1.2,primary||online?Qt::SolidLine:Qt::DashLine));
+            p.drawRoundedRect(r,8,8);
+            QFont f=p.font();f.setPixelSize(14);f.setWeight(QFont::Bold);p.setFont(f);
+            p.setPen(primary||online?QColor("#fbfbfb"):QColor("#8c8c8c"));
+            p.drawText(r.adjusted(10,0,-10,-(vertical?16:22)),Qt::AlignCenter,p.fontMetrics().elidedText(title,Qt::ElideRight,r.width()-20));
+            f.setPixelSize(11);f.setWeight(QFont::Normal);p.setFont(f);
+            p.setPen(primary?QColor("#00ead0"):online?QColor("#79e053"):QColor("#777777"));
+            p.drawText(r.adjusted(10,vertical?20:26,-10,0),Qt::AlignCenter,sub);
+        };
+        drawBox(localRect,localName_.isEmpty()?QStringLiteral("本机"):localName_,QStringLiteral("本机 · 在线"),true,true);
+        drawBox(peerRect,peerName_.isEmpty()?QStringLiteral("未配对电脑"):peerName_,
+                peerOnline_?QStringLiteral("已发现 · %1").arg(edge_):QStringLiteral("等待发现对端"),false,peerOnline_);
+    }
+};
+
 class PairingPage final : public QWidget {
 public:
     using CliRunner = std::function<void(const QString& key, const QStringList& args,
@@ -92,33 +178,66 @@ public:
     explicit PairingPage(CliRunner runner, HostSwitchHandler onHostSwitch, QWidget* parent = nullptr)
         : QWidget(parent), runner_(std::move(runner)), onHostSwitch_(std::move(onHostSwitch)) {
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(48, 32, 48, 32);
+        layout->setContentsMargins(36, 20, 36, 16);
         layout->setSpacing(14);
 
-        auto* heading = new QLabel(QStringLiteral("Easy-Switch · Bolt 与蓝牙配对"), this);
-        heading->setStyleSheet(QStringLiteral("font-size:24px;font-weight:600;"));
-        layout->addWidget(heading);
+        auto* hero = new QHBoxLayout;
+        hero->setSpacing(0);
+        hero->addStretch();
+        underside_ = new UndersideRender(this);
+        hero->addWidget(underside_, 0, Qt::AlignVCenter);
 
-        auto* guidance = new QLabel(
-            QStringLiteral("Bolt / Easy-Switch 配对指引：按鼠标底部 Easy-Switch 按钮选择通道 1~3，"
-                           "长按 3 秒至 LED 快速闪烁进入配对模式。蓝牙连接请点击「打开蓝牙配对设置」；"
-                           "使用 Logi Bolt 接收器配对新设备时可先停止后台，再开启接收器配对锁或使用 Solaar。"),
-            this);
+        auto* panel = new QWidget(this);
+        panel->setFixedWidth(360);
+        panel->setObjectName(QStringLiteral("easyPanel"));
+        panel->setStyleSheet(QStringLiteral("QWidget#easyPanel{background:#000000;border:1px solid #222222;border-radius:6px;}"));
+        auto* column = new QVBoxLayout(panel);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+
+        auto* head = new QWidget(panel);
+        head->setStyleSheet(QStringLiteral("background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;"));
+        auto* headLayout = new QVBoxLayout(head);
+        headLayout->setContentsMargins(24, 18, 24, 16);
+        headLayout->setSpacing(4);
+        auto* heading = new QLabel(QStringLiteral("Easy-Switch"), head);
+        heading->setStyleSheet(QStringLiteral("color:#fbfbfb;font-size:21px;font-weight:700;background:transparent;"));
+        auto* guidance = new QLabel(QStringLiteral("按下鼠标底部 Easy-Switch 按钮，或点击通道切换主机；长按 3 秒进入配对。"), head);
         guidance->setWordWrap(true);
-        layout->addWidget(guidance);
+        guidance->setStyleSheet(QStringLiteral("color:#c6c6c6;font-size:12px;background:transparent;"));
+        headLayout->addWidget(heading);
+        headLayout->addWidget(guidance);
+        column->addWidget(head);
 
-        auto* hostGroup = new QGroupBox(QStringLiteral("鼠标 Easy-Switch 主机槽位"), this);
-        auto* hostLayout = new QHBoxLayout(hostGroup);
         for (unsigned slot = 1; slot <= 3; ++slot) {
-            auto* btn = new QPushButton(QStringLiteral("主机 %1").arg(slot), hostGroup);
+            auto* row = new QWidget(panel);
+            row->setStyleSheet(slot < 3 ? QStringLiteral("background:#000000;border-bottom:1px solid #181818;")
+                                        : QStringLiteral("background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;"));
+            auto* line = new QHBoxLayout(row);
+            line->setContentsMargins(24, 12, 18, 12);
+            line->setSpacing(16);
+            auto* badge = new QLabel(QString::number(slot), row);
+            badge->setFixedSize(36, 36);
+            badge->setAlignment(Qt::AlignCenter);
+            badge->setStyleSheet(slot == 1 ? QStringLiteral("background:#00ead0;color:#000000;border-radius:18px;font-weight:700;border:0;")
+                                           : QStringLiteral("background:transparent;border:1px solid #595b5b;color:#8c8c8c;border-radius:18px;"));
+            auto* btn = new QPushButton(QStringLiteral("主机 %1").arg(slot), row);
             btn->setObjectName(QStringLiteral("hostSlot%1").arg(slot));
+            btn->setCursor(Qt::PointingHandCursor);
+            btn->setStyleSheet(QStringLiteral("QPushButton{text-align:left;background:transparent;border:0;color:#fbfbfb;font-size:14px;font-weight:600;padding:8px 6px;}QPushButton:hover{color:#00ead0;}"));
             connect(btn, &QPushButton::clicked, this, [this, slot] {
                 if (onHostSwitch_) onHostSwitch_(slot);
             });
+            line->addWidget(badge);
+            line->addWidget(btn, 1);
+            row->setMinimumHeight(70);
+            slotBadges_.push_back(badge);
             hostButtons_.push_back(btn);
-            hostLayout->addWidget(btn);
+            column->addWidget(row);
         }
-        layout->addWidget(hostGroup);
+        hero->addWidget(panel, 0, Qt::AlignVCenter);
+        hero->addStretch();
+        layout->addLayout(hero);
 
         auto* actions = new QHBoxLayout;
         auto* refreshBtn = new QPushButton(QStringLiteral("刷新接收器与蓝牙状态"), this);
@@ -135,11 +254,13 @@ public:
 
         summary_ = new QListWidget(this);
         summary_->setObjectName(QStringLiteral("pairingList"));
-        summary_->setMinimumHeight(180);
+        summary_->setStyleSheet(QStringLiteral("QListWidget{background:#0b0b0b;border:1px solid #242424;border-radius:6px;padding:6px;}"));
+        summary_->setMinimumHeight(100);
         layout->addWidget(summary_, 1);
 
         status_ = new QLabel(QStringLiteral("点击“刷新接收器与蓝牙状态”读取 Bolt 槽位与本机蓝牙设备。"), this);
         status_->setObjectName(QStringLiteral("pairingStatus"));
+        status_->setStyleSheet(QStringLiteral("color:#c6c6c6;font-size:12px;"));
         status_->setWordWrap(true);
         layout->addWidget(status_);
 
@@ -186,6 +307,7 @@ public:
             auto* btn = hostButtons_[i];
             btn->setText(QStringLiteral("主机 %1").arg(i + 1));
         }
+        int activeSlot = 1;
         for (const auto& val : hosts) {
             const auto h = val.toObject();
             const int slot = h.value(QStringLiteral("slot")).toInt();
@@ -194,10 +316,16 @@ public:
             const QString state = current ? QStringLiteral("当前")
                 : (pairedVal.isBool() ? (pairedVal.toBool() ? QStringLiteral("已配对") : QStringLiteral("空闲"))
                                       : QStringLiteral("未知"));
-            if (slot >= 1 && slot <= 3)
+            if (slot >= 1 && slot <= 3) {
                 hostButtons_[slot - 1]->setText(QStringLiteral("主机 %1 (%2)").arg(slot).arg(state));
+                slotBadges_[slot - 1]->setStyleSheet(current
+                    ? QStringLiteral("background:#00ead0;color:#000000;border-radius:18px;font-weight:700;border:0;")
+                    : QStringLiteral("background:transparent;border:1px solid #595b5b;color:#8c8c8c;border-radius:18px;"));
+                if (current) activeSlot = slot;
+            }
             summary_->addItem(QStringLiteral("[Easy-Switch 槽位 %1] %2").arg(slot).arg(state));
         }
+        if (underside_) underside_->setActiveSlot(activeSlot);
         const auto receivers = obj.value(QStringLiteral("receivers")).toArray();
         for (const auto& val : receivers) {
             const auto r = val.toObject();
@@ -231,6 +359,8 @@ public:
 private:
     CliRunner runner_;
     HostSwitchHandler onHostSwitch_;
+    UndersideRender* underside_{};
+    QList<QLabel*> slotBadges_;
     QList<QPushButton*> hostButtons_;
     QListWidget* summary_{};
     QLabel* status_{};
@@ -246,21 +376,33 @@ public:
         : QWidget(parent), prefs_(std::move(prefs)),
           onNotify_(std::move(onNotify)), onSavePrefs_(std::move(onSavePrefs)) {
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(48, 28, 48, 28);
+        layout->setContentsMargins(48, 22, 48, 20);
         layout->setSpacing(12);
 
         auto* title = new QLabel(QStringLiteral("Flow · 局域网发现与剪贴板同步"), this);
-        title->setStyleSheet(QStringLiteral("font-size:24px;font-weight:600;"));
+        title->setStyleSheet(QStringLiteral("font-size:22px;font-weight:700;color:#fbfbfb;"));
         layout->addWidget(title);
 
         auto* info = new QLabel(
             QStringLiteral("使用与 Windows 原生版兼容的 Flow 协议（UDP 59836 局域网发现 + TCP HMAC-SHA256 校验帧）。"
                            "两端配置相同 PIN 后即可自动发现、Ping 连通性并同步 UTF-8 剪贴板。"),
             this);
+        info->setStyleSheet(QStringLiteral("color:#c6c6c6;font-size:13px;"));
         info->setWordWrap(true);
         layout->addWidget(info);
 
-        auto* form = new QFormLayout;
+        stage_ = new FlowStage(this);
+        stage_->setState(QString::fromStdString(loo_flow::local_computer_name_utf8()),
+                         QString::fromStdString(prefs_.flow_peer_host),
+                         QString::fromStdString(prefs_.flow_peer_edge),
+                         !prefs_.flow_peer_host.empty());
+        layout->addWidget(stage_);
+
+        auto* card = new QWidget(this);
+        card->setObjectName(QStringLiteral("flowConfigCard"));
+        card->setStyleSheet(QStringLiteral("QWidget#flowConfigCard{background:#000000;border:1px solid #262626;border-radius:8px;}"));
+        auto* form = new QFormLayout(card);
+        form->setContentsMargins(20, 16, 20, 16);
         form->setVerticalSpacing(10);
 
         pinEdit_ = new QLineEdit(QString::fromStdString(prefs_.flow_pin), this);
@@ -311,7 +453,7 @@ public:
         shareClipCheck_->setObjectName(QStringLiteral("flowShareClipboard"));
         shareClipCheck_->setChecked(prefs_.flow_share_clipboard);
         form->addRow(shareClipCheck_);
-        layout->addLayout(form);
+        layout->addWidget(card);
 
         auto* controls = new QHBoxLayout;
         toggleBtn_ = new QPushButton(QStringLiteral("开启 Flow 服务"), this);
@@ -385,6 +527,14 @@ public:
                 peerHost_->setText(parts[0]);
                 peerPort_->setValue(parts[1].toInt());
             }
+        });
+        connect(peerEdge_, &QComboBox::currentTextChanged, this, [this](const QString& edge) {
+            if (stage_) stage_->setState(QString::fromStdString(loo_flow::local_computer_name_utf8()),
+                                         peerHost_->text().trimmed(), edge, !controller_.discovered_peers().empty() || !peerHost_->text().trimmed().isEmpty());
+        });
+        connect(peerHost_, &QLineEdit::textChanged, this, [this](const QString& host) {
+            if (stage_) stage_->setState(QString::fromStdString(loo_flow::local_computer_name_utf8()),
+                                         host.trimmed(), peerEdge_->currentText(), !controller_.discovered_peers().empty() || !host.trimmed().isEmpty());
         });
         connect(shareClipCheck_, &QCheckBox::toggled, this, [this] { saveCurrentPrefs(); });
         connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
@@ -547,6 +697,7 @@ private:
     QComboBox* peerEdge_{};
     QCheckBox* shareClipCheck_{};
     QPushButton *toggleBtn_{}, *discoverBtn_{}, *pingBtn_{}, *syncClipBtn_{};
+    FlowStage* stage_{};
     QListWidget* peersList_{};
     QLabel* status_{};
     QTimer discoveryTimer_;

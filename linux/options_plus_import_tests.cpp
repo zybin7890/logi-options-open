@@ -134,7 +134,30 @@ int main() {
                     res2.hires == 0 && res2.invert == 0 && res2.thumb_invert == 1,
                 "SQLite settings.db latest-row import mismatch");
 
-        std::cout << "PASS: Options+ JSON & SQLite settings.db import into validated mappings.ini.\n";
+        // 4. Macro JSON summary import/export round-trip & decoy key safety.
+        constexpr const char* macro_payload =
+            "{\"note\":\"\\\"pointerSpeed\\\":{\\\"value\\\":0.99}\","
+            "\"macro_infos\":[{\"id\":\"m_demo\",\"name\":\"\\u6d4b\\u8bd5\","
+            "\"description\":\"Test\",\"categories\":[\"AI\"],\"cards\":["
+            "{\"attribute\":\"MACRO_PLAYBACK\",\"macro\":{\"type\":\"DELAY\",\"delay\":{\"durationMs\":250}}},"
+            "{\"attribute\":\"MACRO_PLAYBACK\",\"macro\":{\"type\":\"TEXT_BLOCK\",\"textBlock\":{\"text\":\"hi\\nthere\"}}}]}],"
+            "\"pointerSpeed\":{\"value\":0.5}}";
+        const auto macro_snap = options_plus_import::parse_settings_json_core(macro_payload);
+        require(macro_snap.macro_count == 1 && macro_snap.pointer_value &&
+                    *macro_snap.pointer_value > 0.49 && *macro_snap.pointer_value < 0.51,
+                "Macro count or decoy-safe pointerSpeed parsing failed");
+        const auto doc = options_plus_import::parse_macro_json_summary(macro_payload);
+        require(doc.valid() && doc.id == "m_demo" && doc.name == "测试" && doc.cards.size() == 2 &&
+                    doc.cards[0].type == "DELAY" && doc.cards[0].detail == "250" &&
+                    doc.cards[1].type == "TEXT_BLOCK" && doc.cards[1].detail == "hi\nthere",
+                "Macro JSON parse mismatch");
+        const auto rt = options_plus_import::parse_macro_json_summary(
+            options_plus_import::export_macro_json_document(doc));
+        require(rt.valid() && rt.id == "m_demo" && rt.cards.size() == 2 &&
+                    rt.cards[1].detail == "hi\nthere",
+                "Macro JSON export round-trip mismatch");
+
+        std::cout << "PASS: Options+ JSON, macro JSON, & SQLite settings.db import into validated mappings.ini.\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

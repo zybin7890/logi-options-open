@@ -32,6 +32,7 @@
 #include <QFileDialog>
 #include <QFileIconProvider>
 #include <QFontDatabase>
+#include <QFrame>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QGridLayout>
@@ -64,8 +65,10 @@
 #include <QResizeEvent>
 #include <QVBoxLayout>
 #include <QPainter>
+#include <QRadialGradient>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QPointer>
 #include <QVariantAnimation>
 #include <QButtonGroup>
 #include <QToolButton>
@@ -88,6 +91,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -229,34 +233,273 @@ struct Task {
 class Reveal final : public QGraphicsEffect {
     QVariantAnimation motion_;
     QPoint offset_;
+    QPointer<QWidget> target_;
+    QPixmap cache_;
+    QPoint cacheOrigin_;
+    QRectF cacheBounds_;
 public:
-    explicit Reveal(QPoint offset):offset_(offset) {
+    explicit Reveal(QWidget* target, QPoint offset):offset_(offset),target_(target) {
         motion_.setDuration(180);
         motion_.setStartValue(0.);
         motion_.setEndValue(1.);
         motion_.setEasingCurve(QEasingCurve::OutCubic);
         connect(&motion_,&QVariantAnimation::valueChanged,this,[this]{update();});
-        connect(&motion_,&QVariantAnimation::finished,this,[this]{setEnabled(false);});
+        connect(&motion_,&QVariantAnimation::finished,this,[this]{
+            cache_ = QPixmap();
+            setEnabled(false);
+            if(target_) {
+                QPointer<QWidget> w = target_;
+                QPointer<Reveal> self = this;
+                QTimer::singleShot(0, w, [w, self]{
+                    if(w && self && w->graphicsEffect() == self) w->setGraphicsEffect(nullptr);
+                });
+            }
+        });
     }
     static void enter(QWidget* target,QPoint offset) {
         if(!target || !target->isVisible()
            || target->style()->styleHint(QStyle::SH_Widget_Animation_Duration,nullptr,target)==0)return;
-        auto* effect=new Reveal(offset);
+        auto* effect=new Reveal(target,offset);
         target->setGraphicsEffect(effect);
         effect->motion_.start();
     }
 protected:
     void draw(QPainter* p)override {
         const auto t=motion_.currentValue().toReal();
+        const auto bounds=sourceBoundingRect(Qt::LogicalCoordinates);
+        if(cache_.isNull() || cacheBounds_!=bounds) {
+            cache_=sourcePixmap(Qt::LogicalCoordinates,&cacheOrigin_,QGraphicsEffect::NoPad);
+            cacheBounds_=bounds;
+        }
         p->save();
         p->setOpacity(.38+.62*t);
         p->translate(QPointF(offset_)*(1.-t));
-        QPoint origin;
-        const auto layer=sourcePixmap(Qt::LogicalCoordinates,&origin,QGraphicsEffect::NoPad);
-        p->drawPixmap(origin,layer);
+        p->drawPixmap(cacheOrigin_,cache_);
         p->restore();
     }
 };
+
+class BatteryBadge final : public QLabel {
+    std::optional<int> level_;
+    bool receiver_{true};
+public:
+    explicit BatteryBadge(QWidget* parent=nullptr):QLabel(parent) {
+        setMinimumHeight(34);
+        setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Fixed);
+        setText(QStringLiteral("电量 —"));
+    }
+    void setBatteryLevel(std::optional<int> pct, bool connected=true, bool boltReceiver=true) {
+        level_=pct;
+        receiver_=connected && boltReceiver;
+        if(!connected) setText(QStringLiteral("设备未连接"));
+        else if(pct.has_value()) setText(QStringLiteral("%1%").arg(*pct));
+        else setText(QStringLiteral("电量 —"));
+        adjustSize();
+        updateGeometry();
+        update();
+    }
+    QSize sizeHint() const override {
+        const int textW=fontMetrics().horizontalAdvance(text());
+        if(level_.has_value()) return {12 + textW + 8 + 11 + (receiver_?22:0) + 12, 34};
+        return {std::max(84, textW + 24), 34};
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        const QRectF pill=QRectF(rect()).adjusted(.5,.5,-.5,-.5);
+        p.setBrush(QColor("#000000"));
+        p.setPen(QPen(QColor("#2c2c2c"),1));
+        p.drawRoundedRect(pill,5,5);
+        const QColor color=!level_.has_value()?QColor("#c6c6c6"):
+            *level_<=15?QColor("#f43d3d"):*level_<=30?QColor("#ffa414"):QColor("#79e053");
+        QFont f=font();f.setPixelSize(13);f.setWeight(QFont::DemiBold);p.setFont(f);
+        p.setPen(color);
+        if(!level_.has_value()) {
+            p.drawText(rect(),Qt::AlignCenter,text());
+            return;
+        }
+        int x=12;
+        const int textW=QFontMetrics(f).horizontalAdvance(text());
+        p.drawText(QRect(x,0,textW+2,height()),Qt::AlignVCenter|Qt::AlignLeft,text());
+        x+=textW+8;
+        // Vertical battery icon
+        const QRectF body(x,height()/2.-6.5,8.5,14);
+        p.setPen(QPen(color,1.1));p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(body,1.4,1.4);
+        p.setPen(Qt::NoPen);p.setBrush(color);
+        p.drawRect(QRectF(x+2.4,body.top()-2.2,3.7,2.0));
+        const double frac=std::clamp(*level_/100.0,0.08,1.0);
+        const double fh=(body.height()-3.0)*frac;
+        p.drawRoundedRect(QRectF(body.left()+1.5,body.bottom()-1.5-fh,body.width()-3.0,fh),0.8,0.8);
+        x+=16;
+        if(receiver_) {
+            // Minimal Bolt receiver hexagon glyph (white pill badge matching Options+)
+            QPainterPath hex;
+            const double cx=x+7.5,cy=height()/2.,r=7.0;
+            for(int i=0;i<6;++i){
+                const double a=i*3.141592653589793/3.0;
+                const QPointF pt(cx+r*std::cos(a),cy+r*std::sin(a));
+                if(i==0)hex.moveTo(pt);else hex.lineTo(pt);
+            }
+            hex.closeSubpath();
+            p.setBrush(QColor("#fbfbfb"));p.setPen(Qt::NoPen);
+            p.drawPath(hex);
+            p.setPen(QPen(QColor("#000000"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            p.drawPolyline(QPolygonF{{cx-2.6,cy-2.2},{cx+2.0,cy-2.2},{cx-2.0,cy+2.2},{cx+2.6,cy+2.2}});
+        }
+    }
+};
+
+class HomeDeviceCard final : public QToolButton {
+    QPixmap image_;
+public:
+    explicit HomeDeviceCard(QPixmap image, QWidget* parent=nullptr):QToolButton(parent),image_(std::move(image)) {
+        setCursor(Qt::PointingHandCursor);
+        setFixedSize(220,276);
+        setToolButtonStyle(Qt::ToolButtonIconOnly);
+        setAccessibleName(QStringLiteral("MX Master 3S"));
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if(underMouse()||hasFocus()) {
+            p.setBrush(QColor(255,255,255,10));
+            p.setPen(QPen(hasFocus()?QColor("#00ead0"):QColor(255,255,255,28),1));
+            p.drawRoundedRect(QRectF(rect()).adjusted(4,4,-4,-4),12,12);
+        }
+        if(image_.isNull())return;
+        const QSizeF target(158,232);
+        const QRectF dst((width()-target.width())/2.,(height()-target.height())/2.,target.width(),target.height());
+        p.save();
+        p.translate(dst.center()+QPointF(target.width()*.10,target.height()*.08));
+        p.scale(target.width()*.62,target.height()*.50);
+        p.rotate(-12);
+        QRadialGradient shadow(0,0,1);
+        shadow.setColorAt(0,QColor(0,0,0,170));
+        shadow.setColorAt(.65,QColor(0,0,0,85));
+        shadow.setColorAt(1,QColor(0,0,0,0));
+        p.setBrush(shadow);p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(),1.,1.);
+        p.restore();
+        p.drawPixmap(dst,image_,QRectF(image_.rect()));
+    }
+};
+
+class FooterAction final : public QPushButton {
+    QString chevron_;
+public:
+    FooterAction(const QString& label, const QString& chevron, QWidget* parent=nullptr)
+        :QPushButton(label,parent),chevron_(chevron) {
+        setCursor(Qt::PointingHandCursor);
+        setMinimumHeight(44);
+        setStyleSheet("QPushButton{text-align:left;border:0;border-top:1px solid #262626;background:transparent;padding:0 10px;font-weight:600;color:#fbfbfb;}QPushButton:hover{color:#00ead0;background:#181818;}");
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        const bool hot=underMouse()||hasFocus();
+        if(hot)p.fillRect(rect(),QColor("#181818"));
+        p.setPen(QColor("#262626"));
+        p.drawLine(0,0,width(),0);
+        QFont f=font();f.setWeight(QFont::DemiBold);f.setPixelSize(13);p.setFont(f);
+        p.setPen(hot?QColor("#00ead0"):QColor("#fbfbfb"));
+        p.drawText(rect().adjusted(10,0,-32,0),Qt::AlignVCenter|Qt::AlignLeft,text());
+        QFont c=f;c.setPixelSize(18);p.setFont(c);
+        p.drawText(rect().adjusted(0,0,-12,0),Qt::AlignVCenter|Qt::AlignRight,chevron_);
+    }
+};
+
+class NavButton final : public QPushButton {
+    QString iconName_;
+public:
+    NavButton(const QString& text, QString iconName, QWidget* parent=nullptr)
+        :QPushButton(text,parent),iconName_(std::move(iconName)) {
+        setCheckable(true);
+        setProperty("navigation",true);
+        setIcon(glyph(iconName_));
+        setIconSize(QSize(22,22));
+        setCursor(Qt::PointingHandCursor);
+        setMinimumHeight(40);
+        setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Fixed);
+        connect(this,&QPushButton::toggled,this,[this](bool on){
+            setIcon(glyph(iconName_,QColor(on?"#000000":"#fbfbfb")));
+        });
+    }
+    QSize sizeHint() const override {
+        QFont f=font();f.setPixelSize(13);f.setWeight(QFont::Bold);
+        return {QFontMetrics(f).horizontalAdvance(text()) + iconSize().width() + 40, 40};
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        const bool active=isChecked();
+        const bool hot=underMouse()||hasFocus();
+        if(active) {
+            p.setBrush(QColor("#00ead0"));
+            p.setPen(QPen(QColor("#03baa5"),1));
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),4,4);
+        } else if(hot) {
+            p.setBrush(QColor("#242424"));
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),4,4);
+        }
+        const int ix=10, iy=(height()-iconSize().height())/2;
+        icon().paint(&p,QRect(ix,iy,iconSize().width(),iconSize().height()));
+        QFont f=font();f.setPixelSize(13);f.setWeight(QFont::Bold);p.setFont(f);
+        p.setPen(active?QColor("#000000"):hot?QColor("#00ead0"):QColor("#fbfbfb"));
+        p.drawText(QRect(ix+iconSize().width()+12,0,width()-ix-iconSize().width()-22,height()),Qt::AlignVCenter|Qt::AlignLeft,text());
+    }
+};
+
+class UndersideMouse final : public QWidget {
+    QPixmap image_;
+    int activeSlot_{1};
+public:
+    explicit UndersideMouse(QPixmap image, QWidget* parent=nullptr):QWidget(parent),image_(std::move(image)) {
+        setFixedSize(316,466);
+    }
+    void setActiveSlot(int slot) {
+        if(activeSlot_==slot)return;
+        activeSlot_=slot;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if(image_.isNull())return;
+        const QRectF dst(8,8,width()-16,height()-16);
+        p.save();
+        p.translate(dst.center()+QPointF(14,18));
+        p.scale(dst.width()*.52,dst.height()*.47);
+        QRadialGradient shadow(0,0,1);
+        shadow.setColorAt(0,QColor(0,0,0,165));
+        shadow.setColorAt(.65,QColor(0,0,0,85));
+        shadow.setColorAt(1,QColor(0,0,0,0));
+        p.setBrush(shadow);p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(),1.,1.);
+        p.restore();
+        p.drawPixmap(dst,image_,QRectF(image_.rect()));
+        // Highlight Easy-Switch physical button & active channel indicator on MX Master 3S underside
+        const QPointF btn(dst.left()+dst.width()*.425, dst.top()+dst.height()*.748);
+        p.setPen(QPen(QColor("#00ead0"),2.2));
+        p.setBrush(QColor(0,234,208,65));
+        p.drawEllipse(btn,12,12);
+        if(activeSlot_>=1 && activeSlot_<=3) {
+            constexpr double xs[3]{.382,.425,.468};
+            const QPointF led(dst.left()+dst.width()*xs[activeSlot_-1], dst.top()+dst.height()*.695);
+            p.setPen(QPen(QColor("#fbfbfb"),1.5));
+            p.setBrush(QColor(0,234,208,90));
+            p.drawEllipse(led,7,7);
+        }
+    }
+};
+
+inline QFrame* verticalDivider(QWidget* parent=nullptr) {
+    auto* line=new QFrame(parent);
+    line->setFixedSize(1,22);
+    line->setStyleSheet("background:#3c3c3c;border:0;");
+    return line;
+}
 
 class OptionRows final : public QStyledItemDelegate {
     QComboBox* owner_;
@@ -364,9 +607,9 @@ protected:
         p.setOpacity(isEnabled()?1.:.4);p.setPen(QColor("#eeeeee"));
         p.drawText(rect().adjusted(0,0,-60,0),Qt::AlignVCenter|Qt::AlignLeft,text());
         const QRectF track(width()-48,(height()-24)/2.,44,24);
-        p.setPen(Qt::NoPen);p.setBrush(isChecked()?QColor("#00d8c6"):QColor("#555555"));p.drawRoundedRect(track,12,12);
-        p.setBrush(isChecked()?QColor("#101010"):QColor("#ffffff"));p.drawEllipse(QRectF(track.x()+3+position_*20,track.y()+3,18,18));
-        if(hasFocus()){p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor("#00d8c6"),1));p.drawRoundedRect(track.adjusted(-3,-3,3,3),15,15);}
+        p.setPen(Qt::NoPen);p.setBrush(isChecked()?QColor("#00ead0"):QColor("#666666"));p.drawRoundedRect(track,12,12);
+        p.setBrush(isChecked()?QColor("#000000"):QColor("#fbfbfb"));p.drawEllipse(QRectF(track.x()+3+position_*20,track.y()+3,18,18));
+        if(hasFocus()){p.setBrush(Qt::NoBrush);p.setPen(QPen(QColor("#00ead0"),1));p.drawRoundedRect(track.adjusted(-3,-3,3,3),15,15);}
     }
 private:QVariantAnimation animation_;qreal position_{};
 };
@@ -400,11 +643,20 @@ protected:
     void paintSection(QPainter* p,const QRect& r,int i)const override {
         p->save();p->setRenderHint(QPainter::Antialiasing);
         p->fillRect(r,QColor("#101010"));
-        const QRect circle(r.center().x()-19,r.center().y()-19,39,39);
+        if(i>0) {
+            p->setPen(QPen(QColor("#2c2c2c"),1.5));
+            p->drawLine(r.center().x(),r.top(),r.center().x(),r.center().y()-19);
+        }
+        if(i+1<count()) {
+            p->setPen(QPen(QColor("#2c2c2c"),1.5));
+            p->drawLine(r.center().x(),r.center().y()+19,r.center().x(),r.bottom());
+        }
+        const QRect circle(r.center().x()-19,r.center().y()-19,38,38);
         const bool active=i==source_ || i==over_;
-        p->setPen(active?QColor("#00ddcc"):QColor("#666666"));
-        p->setBrush(active?QColor("#123b38"):QColor("#181818"));p->drawEllipse(circle);
-        p->setPen(active?QColor("#00ddcc"):QColor("#eeeeee"));
+        p->setPen(QPen(active?QColor("#00ead0"):QColor("#333333"),1.2));
+        p->setBrush(active?QColor("#123b38"):QColor("#191919"));p->drawEllipse(circle);
+        QFont f=p->font();f.setPixelSize(12);f.setWeight(QFont::Bold);p->setFont(f);
+        p->setPen(active?QColor("#00ead0"):QColor("#fbfbfb"));
         p->drawText(circle,Qt::AlignCenter,QString::number(i+1));p->restore();
     }
     void mousePressEvent(QMouseEvent* event)override {
@@ -552,9 +804,13 @@ public:
         settingsShortcut->setIcon(glyph("settings"));
         settingsShortcut->setToolTip(QStringLiteral("设置"));
         settingsShortcut->setAccessibleName(settingsShortcut->toolTip());
-        header->addSpacing(36);
+        auto* homeDiv1=verticalDivider(central);
+        auto* homeDiv2=verticalDivider(central);
+        header->insertWidget(header->indexOf(smart),homeDiv1);
+        header->addSpacing(6);
+        header->addWidget(homeDiv2);
         header->addWidget(settingsShortcut);
-        for(auto* button:{smart,ring,settingsShortcut}){button->setProperty("iconButton",true);button->setFixedSize(44,44);button->setIconSize(QSize(28,28));}
+        for(auto* button:{smart,ring,settingsShortcut}){button->setProperty("iconButton",true);button->setFixedSize(44,44);button->setIconSize(QSize(26,26));}
         profileHost_=new QWidget;profileBar_=new QHBoxLayout(profileHost_);profileBar_->setContentsMargins(0,0,0,0);profileBar_->setSpacing(8);header->addWidget(profileHost_);
         smartTools_=new QWidget;smartTools_->hide();header->addWidget(smartTools_);
         headerInset_=new QWidget;headerInset_->setFixedWidth(0);header->addWidget(headerInset_);
@@ -562,13 +818,18 @@ public:
         device_ = new QLabel(QStringLiteral("设备未连接"), central);
         profile_ = new ChoiceBox(central); profile_->setObjectName(QStringLiteral("profile"));
         profile_->addItem(QStringLiteral("全局设置"), QStringLiteral("global"));profile_->hide();
-        profileEditor_=new QWidget(central);auto* profiles=new QHBoxLayout(profileEditor_);
+        profileEditor_=new QWidget(central);
+        profileEditor_->setStyleSheet("QWidget{background:#101010;border:1px solid #2e2e2e;border-radius:8px;}QLineEdit{background:#1c1c1c;border:1px solid #444;border-radius:5px;padding:7px 12px;}QLineEdit:focus{border-color:#00ead0;}");
+        auto* profiles=new QHBoxLayout(profileEditor_);
+        profiles->setContentsMargins(14,10,14,10);profiles->setSpacing(10);
         profiles->addStretch();
         profileName_ = new QLineEdit(profileEditor_); profileName_->setObjectName(QStringLiteral("profileName"));
         profileName_->setPlaceholderText(QStringLiteral("应用名称，例如 firefox"));profileName_->setMaximumWidth(340);
         profiles->addWidget(profileName_);
         auto* addProfile = new QPushButton(QStringLiteral("添加应用"), profileEditor_);
-        addProfile->setObjectName(QStringLiteral("addProfile")); profiles->addWidget(addProfile);
+        addProfile->setObjectName(QStringLiteral("addProfile"));
+        addProfile->setStyleSheet("QPushButton{background:#00ead0;color:#000000;border:0;border-radius:5px;padding:8px 18px;font-weight:600;}QPushButton:hover{background:#03dbc3;}");
+        profiles->addWidget(addProfile);
         layout->addWidget(profileEditor_);profileEditor_->hide();
         auto* body=new QHBoxLayout;body->setSpacing(12);layout->addLayout(body,1);
         auto* navigationWidget=new QWidget;navigation_=navigationWidget;
@@ -617,38 +878,53 @@ public:
         auto* hosts=new QHBoxLayout(easy);
         hosts->setSpacing(0);
         hosts->addStretch();
-        auto* underside=new QLabel;
-        underside->setPixmap(loo_ui::assetPixmap("back.png"));
-        underside->setScaledContents(true);
-        underside->setFixedSize(312,462);
-        hosts->addWidget(underside);
+        auto* underside=new UndersideMouse(loo_ui::assetPixmap("back.png"));
+        hosts->addWidget(underside,0,Qt::AlignVCenter);
         auto* panel=new QWidget;
-        panel->setFixedWidth(348);
+        panel->setFixedWidth(360);
+        panel->setStyleSheet("QWidget#easyPanel{background:#000000;border:1px solid #222222;border-radius:6px;}");
+        panel->setObjectName("easyPanel");
         auto* column=new QVBoxLayout(panel);
         column->setContentsMargins(0,0,0,0);column->setSpacing(0);
-        auto* help=new QLabel(QStringLiteral("<span style='font-size:23px;font-weight:600'>Easy-Switch</span><br>按下 Easy-Switch 按钮，在已配对电脑之间切换。"));
-        help->setWordWrap(true);help->setContentsMargins(28,20,28,20);
-        column->addWidget(help);
+        auto* easyHead=new QWidget(panel);
+        easyHead->setStyleSheet("background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;");
+        auto* easyHeadLayout=new QVBoxLayout(easyHead);
+        easyHeadLayout->setContentsMargins(28,22,28,20);easyHeadLayout->setSpacing(6);
+        auto* easyTitle=new QLabel(QStringLiteral("Easy-Switch"),easyHead);
+        easyTitle->setStyleSheet("color:#fbfbfb;font-size:22px;font-weight:700;background:transparent;");
+        auto* easySub=new QLabel(QStringLiteral("按下 Easy-Switch 按钮，在已配对电脑之间切换。"),easyHead);
+        easySub->setWordWrap(true);
+        easySub->setStyleSheet("color:#c6c6c6;font-size:13px;background:transparent;");
+        easyHeadLayout->addWidget(easyTitle);easyHeadLayout->addWidget(easySub);
+        column->addWidget(easyHead);
         QList<QLabel*> badges,descriptions;
         for(int n=1;n<=3;++n){
-            auto* row=new QWidget;row->setStyleSheet("background:#000;");
-            auto* line=new QHBoxLayout(row);line->setContentsMargins(28,10,18,10);line->setSpacing(22);
-            auto* badge=new QLabel(QString::number(n));badge->setFixedSize(38,46);badge->setAlignment(Qt::AlignCenter);
-            auto* description=new QLabel;description->setTextFormat(Qt::PlainText);description->setWordWrap(true);
-            line->addWidget(badge);line->addWidget(description,1);row->setMinimumHeight(82);
+            auto* row=new QWidget(panel);
+            row->setStyleSheet(n<3?"background:#000000;border-bottom:1px solid #181818;":"background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;");
+            auto* line=new QHBoxLayout(row);line->setContentsMargins(28,16,22,16);line->setSpacing(20);
+            auto* badge=new QLabel(QString::number(n),row);badge->setFixedSize(38,38);badge->setAlignment(Qt::AlignCenter);
+            auto* description=new QLabel(row);description->setTextFormat(Qt::PlainText);description->setWordWrap(true);
+            line->addWidget(badge);line->addWidget(description,1);row->setMinimumHeight(86);
             badges.append(badge);descriptions.append(description);column->addWidget(row);
         }
-        auto displayHosts=[badges,descriptions](const QJsonArray& data){
+        auto displayHosts=[badges,descriptions,underside](const QJsonArray& data){
+            int activeSlot=1;
             for(int n=0;n<3;++n){
                 QJsonObject host;
                 for(const auto& item:data)if(item.toObject().value("slot").toInt()==n+1)host=item.toObject();
                 const bool current=host.value("current").toBool();
                 const auto paired=host.value("paired");
-                badges[n]->setStyleSheet(current?"background:#00deca;color:black;border-radius:19px;":"border:1px solid #777;color:#888;border-radius:19px;");
-                descriptions[n]->setStyleSheet(current?"color:white;font-weight:600;":"color:#888;");
-                descriptions[n]->setText(current?QSysInfo::machineHostName()+"\n"+QSysInfo::prettyProductName():
+                const auto transport=host.value("transport").toString();
+                if(current)activeSlot=n+1;
+                badges[n]->setStyleSheet(current?"background:#00ead0;color:#000000;border-radius:19px;font-weight:700;font-size:14px;border:0;":
+                    "background:transparent;border:1px solid #595b5b;color:#8c8c8c;border-radius:19px;font-size:14px;");
+                descriptions[n]->setStyleSheet(current?"color:#fbfbfb;font-size:14px;font-weight:600;background:transparent;border:0;":
+                    "color:#8c8c8c;font-size:14px;background:transparent;border:0;");
+                const QString conn=transport.isEmpty()?QStringLiteral("Bolt 接收器"):transport;
+                descriptions[n]->setText(current?QSysInfo::machineHostName()+"\n"+QSysInfo::prettyProductName()+"\n"+conn:
                     !paired.isBool()?QStringLiteral("未读取"):paired.toBool()?QStringLiteral("已配对的电脑"):QStringLiteral("没有已配对的电脑"));
             }
+            underside->setActiveSlot(activeSlot);
         };
         displayHosts({});
         hosts->addWidget(panel,0,Qt::AlignVCenter);hosts->addStretch();
@@ -658,7 +934,56 @@ public:
                 displayHosts(ok?QJsonDocument::fromJson(output.toUtf8()).array():QJsonArray{});
             }});
         });
-        tabs->addTab(informationPage(QStringLiteral("Flow"),QStringLiteral("当前版本尚未实现跨电脑跟随和剪贴板。")),QStringLiteral("Flow"));
+        auto* winFlow=new QWidget;
+        auto* winFlowLayout=new QVBoxLayout(winFlow);
+        winFlowLayout->setContentsMargins(52,24,52,24);winFlowLayout->setSpacing(16);
+        auto* flowTitle=new QLabel(QStringLiteral("Flow"),winFlow);
+        flowTitle->setStyleSheet("font-size:24px;font-weight:700;color:#fbfbfb;");
+        winFlowLayout->addWidget(flowTitle);
+        auto* flowCard=new QWidget(winFlow);
+        flowCard->setStyleSheet("QWidget#flowCard{background:#000000;border:1px solid #262626;border-radius:8px;}");
+        flowCard->setObjectName("flowCard");
+        auto* flowCardLayout=new QVBoxLayout(flowCard);
+        flowCardLayout->setContentsMargins(24,20,24,20);flowCardLayout->setSpacing(14);
+        auto* flowToggle=new Toggle(QStringLiteral("启用 Flow 跨电脑控制"),flowCard);
+        flowToggle->setObjectName("flowEnabledToggle");
+        flowToggle->setEnabled(false);
+        flowCardLayout->addWidget(flowToggle);
+        auto* flowDesc=new QLabel(QStringLiteral("将指针移至屏幕边缘即可在已配对的电脑间无缝切换，并同步剪贴板。"),flowCard);
+        flowDesc->setWordWrap(true);flowDesc->setStyleSheet("color:#c6c6c6;font-size:13px;");
+        flowCardLayout->addWidget(flowDesc);
+        auto* stageRow=new QHBoxLayout;stageRow->setSpacing(14);stageRow->addStretch();
+        auto makeScreenBox=[flowCard](const QString& name,const QString& sub,bool primary){
+            auto* box=new QWidget(flowCard);box->setFixedSize(210,126);
+            box->setStyleSheet(primary?"background:#102926;border:2px solid #00ead0;border-radius:8px;":
+                "background:#141414;border:1px dashed #4a4a4a;border-radius:8px;");
+            auto* bl=new QVBoxLayout(box);bl->setAlignment(Qt::AlignCenter);
+            auto* n=new QLabel(name,box);n->setAlignment(Qt::AlignCenter);
+            n->setStyleSheet(primary?"color:#fbfbfb;font-size:15px;font-weight:700;background:transparent;":"color:#c6c6c6;font-size:14px;background:transparent;");
+            auto* s=new QLabel(sub,box);s->setAlignment(Qt::AlignCenter);
+            s->setStyleSheet("color:#9a9a9a;font-size:12px;background:transparent;");
+            bl->addWidget(n);bl->addWidget(s);return box;
+        };
+        stageRow->addWidget(makeScreenBox(QSysInfo::machineHostName(),QStringLiteral("本机 · 在线"),true));
+        stageRow->addWidget(makeScreenBox(QStringLiteral("未配对电脑"),QStringLiteral("等待发现对端"),false));
+        stageRow->addStretch();
+        flowCardLayout->addLayout(stageRow);
+        auto* flowEdgeRow=new QHBoxLayout;
+        flowEdgeRow->addWidget(new QLabel(QStringLiteral("切换边缘"),flowCard));
+        auto* flowEdge=new ChoiceBox(flowCard);flowEdge->setObjectName("flowEdge");
+        flowEdge->addItems({QStringLiteral("right"),QStringLiteral("left"),QStringLiteral("top"),QStringLiteral("bottom")});
+        flowEdge->setEnabled(false);
+        flowEdgeRow->addWidget(flowEdge);flowEdgeRow->addStretch();
+        flowCardLayout->addLayout(flowEdgeRow);
+        auto* flowClip=new Toggle(QStringLiteral("跨电脑复制粘贴（剪贴板同步）"),flowCard);
+        flowClip->setObjectName("flowClipboardToggle");flowClip->setEnabled(false);
+        flowCardLayout->addWidget(flowClip);
+        auto* flowNote=new QLabel(QStringLiteral("Windows 原生版 Flow 控制器正在对接后端（当前构建未链接 flow/flow_lan.cpp）。"),flowCard);
+        flowNote->setWordWrap(true);flowNote->setStyleSheet("color:#8c8c8c;font-size:12px;");
+        flowCardLayout->addWidget(flowNote);
+        winFlowLayout->addWidget(flowCard);
+        winFlowLayout->addStretch();
+        tabs->addTab(winFlow,QStringLiteral("Flow"));
 #endif
         auto* settings = new QWidget;
         auto* settingsLayout = new QVBoxLayout(settings);
@@ -802,20 +1127,16 @@ public:
         homeLayout->setColumnStretch(0,1);
         homeLayout->setColumnStretch(2,1);
         homeLayout->setHorizontalSpacing(32);
-        auto* deviceCard=new QToolButton;
+        auto* deviceCard=new HomeDeviceCard(loo_ui::assetPixmap(QStringLiteral("front.png")),homePage);
         deviceCard->setObjectName("openDevice");
         deviceCard->setText(QStringLiteral("MX Master 3S"));
-        deviceCard->setIcon(QIcon(loo_ui::assetPixmap(QStringLiteral("front.png"))));
-        deviceCard->setIconSize(QSize(154,225));
-        deviceCard->setToolButtonStyle(Qt::ToolButtonIconOnly);
-        deviceCard->setFixedSize(184,250);
-        deviceCard->setStyleSheet("QToolButton{background:transparent;border:0;padding:0;font-size:16px;}QToolButton:hover{color:#00d8c6;}");
         auto* addDevice=new QPushButton(QStringLiteral("添加设备"));
         addDevice->setObjectName("homeAddDevice");
         addDevice->setIcon(glyph("add"));
-        addDevice->setIconSize(QSize(24,24));
-        addDevice->setMinimumSize(160,46);
-        addDevice->setStyleSheet("QPushButton{border:0;background:transparent;font-size:16px;}QPushButton:hover{color:#00d8c6;}");
+        addDevice->setIconSize(QSize(22,22));
+        addDevice->setMinimumSize(146,42);
+        addDevice->setCursor(Qt::PointingHandCursor);
+        addDevice->setStyleSheet("QPushButton{border:1px solid transparent;background:transparent;border-radius:4px;padding:0 14px 0 8px;font-size:14px;font-weight:600;color:#fbfbfb;}QPushButton:hover{background:#333333;border-color:#777777;color:#00ead0;}");
         homeLayout->setRowStretch(0,1);
         homeLayout->setRowStretch(3,1);
         homeLayout->addWidget(deviceCard,1,1,Qt::AlignCenter);
@@ -835,18 +1156,14 @@ public:
             {QStringLiteral("EASY-SWITCH"),5},{QStringLiteral("FLOW"),6},{QStringLiteral("设置"),7}};
         auto* navGroup=new QButtonGroup(this);navGroup->setExclusive(true);
         for(const auto& [caption,index]:navigationPages){
-            auto* button=new QPushButton(caption);button->setObjectName(QStringLiteral("nav%1").arg(index));
             const QString iconName=index==1?"buttons":index==0?"pointer":index==5?"easy":index==6?"flow":"settings";
-            button->setIcon(glyph(iconName));button->setIconSize(QSize(23,23));
-            connect(button,&QPushButton::toggled,this,[button,iconName](bool on){button->setIcon(glyph(iconName,QColor(on?"#101010":"#eeeeee")));});
-            button->setProperty("navigation",true);button->setCheckable(true);
-            button->setSizePolicy(QSizePolicy::Minimum,QSizePolicy::Fixed);
-            button->setMinimumHeight(42);
+            auto* button=new NavButton(caption,iconName,navigationWidget);
+            button->setObjectName(QStringLiteral("nav%1").arg(index));
             navGroup->addButton(button,index);navigation->addWidget(button,0,Qt::AlignLeft);
             connect(button,&QPushButton::clicked,this,[this,index]{pages_->setCurrentIndex(index);});
         }
         navigation->addStretch();
-        connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut,addDevice](int index){
+        connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut,addDevice,homeDiv1,homeDiv2](int index){
             smartTools_->setVisible(index==2 && smartStack_->currentIndex()==0);
             if(auto* button=navGroup->button(index))button->setChecked(true);
             const bool editing=(index==0 && pointerCanvas_->selectedIndex()>=0)||(index==1 && buttonCanvas_->selectedIndex()>=0);
@@ -854,6 +1171,7 @@ public:
             const auto hour=QTime::currentTime().hour();
             heading->setText(index==8?(hour<11?QStringLiteral("早上好"):hour<18?QStringLiteral("下午好"):QStringLiteral("晚上好")):index==2?QStringLiteral("Smart Actions"):index==3?QStringLiteral("Actions Ring"):QStringLiteral("MX Master 3S"));
             heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);addDevice->setVisible(index==8);refresh->setVisible(index==8);settingsShortcut->setVisible(index==8);
+            homeDiv1->setVisible(index==8);homeDiv2->setVisible(index==8);
             headerInset_->setFixedWidth(editing?drawerWidth():0);
             profileEditor_->hide();rebuildProfiles();
         });
@@ -868,10 +1186,9 @@ public:
         });
         tabs->setCurrentIndex(8);
         auto* footer = new QHBoxLayout;
-        battery_=new QLabel(QStringLiteral("电量 —"));battery_->setObjectName("battery");footer->addWidget(battery_);footer->addStretch();
-        auto* homeBattery=new QLabel(battery_->text());
+        battery_=new BatteryBadge(central);battery_->setObjectName("battery");footer->addWidget(battery_);footer->addStretch();
+        auto* homeBattery=new BatteryBadge(homePage);
         homeBattery->setObjectName("homeBattery");
-        homeBattery->setStyleSheet("background:#101010;color:#8fe34a;border:1px solid #333;border-radius:4px;padding:8px 12px;font-weight:600;");
         homeLayout->addWidget(homeBattery,2,1,Qt::AlignHCenter);
         battery_->hide();
         connect(tabs,&QTabWidget::currentChanged,this,[this](int index){
@@ -907,30 +1224,26 @@ public:
             profile_->setCurrentIndex(index); profileName_->clear();profileEditor_->hide(); setEditors(draft_); scheduleSave();
         });
         setStyleSheet(QStringLiteral(
-            "QMainWindow,QWidget{background:#191919;color:#eeeeee;font-size:15px;}"
-            "QMainWindow{border:1px solid #555555;}QLabel{background:transparent;}"
-            "QTabWidget::pane{border:0;}QPushButton[navigation=true]{text-align:left;border:0;border-radius:3px;background:transparent;padding:10px 12px;font-weight:600;}"
-            "QPushButton[navigation=true]:checked{color:#101010;background:#00d8c6;}"
-            "QPushButton[navigation=true]:hover:!checked{background:#242424;}"
-            "QPushButton[iconButton=true],QPushButton[headerAction=true],QPushButton#minimizeWindow,QPushButton#closeWindow{border:0;background:transparent;border-radius:3px;padding:0;}"
+            "QMainWindow,QWidget{background:#191919;color:#fbfbfb;font-size:15px;}"
+            "QMainWindow{border:1px solid #484848;}QLabel{background:transparent;}"
+            "QTabWidget::pane{border:0;}"
+            "QPushButton[iconButton=true],QPushButton[headerAction=true],QPushButton#minimizeWindow,QPushButton#closeWindow{border:0;background:transparent;border-radius:4px;padding:0;}"
             "QPushButton[headerAction=true]{padding:8px 12px;}"
-            "QPushButton[iconButton=true]:hover,QPushButton[headerAction=true]:hover,QPushButton#minimizeWindow:hover{background:#292929;}"
+            "QPushButton[iconButton=true]:hover,QPushButton[headerAction=true]:hover,QPushButton#minimizeWindow:hover{background:#2c2c2c;}"
             "QPushButton#closeWindow:hover{background:#c42b1c;}"
-            "QWidget#drawer,QWidget#drawer QWidget{background:#101010;}QWidget#drawer QLabel{background:transparent;}"
-            "QWidget#drawer QComboBox,QWidget#drawer QSpinBox,QWidget#drawer QPushButton{background:#242424;}"
+            "QWidget#drawer,QWidget#drawer QWidget{background:#000000;}QWidget#drawer QLabel{background:transparent;}"
+            "QWidget#drawer QComboBox,QWidget#drawer QSpinBox,QWidget#drawer QPushButton{background:#1d1d1d;}"
             "QWidget#drawer QPushButton[iconButton=true]{background:transparent;border:0;padding:0;}"
-            "QLabel#battery{background:#101010;color:#8fe34a;border:1px solid #333333;border-radius:4px;padding:8px 10px;font-weight:600;}"
-            "QGroupBox{border:1px solid #3b4040;border-radius:8px;}"
-            "QGroupBox{margin-top:14px;padding:18px;}QGroupBox::title{subcontrol-origin:margin;left:12px;}"
+            "QGroupBox{border:1px solid #2e2e2e;border-radius:8px;margin-top:14px;padding:18px;}QGroupBox::title{subcontrol-origin:margin;left:12px;color:#c6c6c6;}"
             "QPushButton,QComboBox,QSpinBox,QLineEdit{background:#242424;border:1px solid #414141;border-radius:5px;padding:9px 12px;}"
-            "QPushButton:hover{border-color:#00c7b5;}QPushButton:disabled{color:#737c7a;}"
-            "QPushButton:focus,QComboBox:focus,QSpinBox:focus,QLineEdit:focus{border-color:#00c7b5;}"
+            "QPushButton:hover{border-color:#00ead0;}QPushButton:disabled{color:#737c7a;}"
+            "QPushButton:focus,QComboBox:focus,QSpinBox:focus,QLineEdit:focus{border-color:#00ead0;}"
             "QComboBox{padding-right:32px;border-radius:9px;}QComboBox:hover{background:#303030;border-color:#616161;}QComboBox::drop-down{width:30px;border:0;background:transparent;}QComboBox::down-arrow{image:none;}"
-            "QPlainTextEdit{background:#111414;border:1px solid #3b4040;font-family:monospace;}"
-            "QTabBar::tab{padding:12px 20px;}QTabBar::tab:selected{color:#00d4c1;}"
+            "QPlainTextEdit{background:#111414;border:1px solid #333333;font-family:monospace;}"
+            "QTabBar::tab{padding:12px 20px;}QTabBar::tab:selected{color:#00ead0;}"
             "QSlider::groove:horizontal{height:4px;background:#4a4a4a;border-radius:2px;}"
-            "QSlider::sub-page:horizontal{background:#00cbbd;border-radius:2px;}"
-            "QSlider::handle:horizontal{background:#111;border:4px solid #00d8c6;width:8px;margin:-6px 0;border-radius:8px;}"
+            "QSlider::sub-page:horizontal{background:#00ead0;border-radius:2px;}"
+            "QSlider::handle:horizontal{background:#000000;border:4px solid #00ead0;width:8px;margin:-6px 0;border-radius:8px;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:0;}QScrollBar::handle:vertical{background:#4a4a4a;border-radius:3px;min-height:24px;}"
             "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"));
 
@@ -1023,8 +1336,9 @@ public:
         thumbInvertSupported_ = settings.value(QStringLiteral("thumb-invert")).isDouble();
         updateThumbInvert();
         const auto batVal = object.value(QStringLiteral("battery"));
-        battery_->setText(batVal.isDouble()?QStringLiteral("%1%  ▰").arg(batVal.toInt()):QStringLiteral("电量 —"));
-        findChild<QLabel*>("homeBattery")->setText(battery_->text());
+        const std::optional<int> batPct = batVal.isDouble() ? std::optional<int>(batVal.toInt()) : std::nullopt;
+        static_cast<BatteryBadge*>(battery_)->setBatteryLevel(batPct, true, true);
+        static_cast<BatteryBadge*>(findChild<QLabel*>("homeBattery"))->setBatteryLevel(batPct, true, true);
 #ifdef Q_OS_LINUX
         lastDeviceSummary_ = object.value(QStringLiteral("device")).toString(QStringLiteral("HID++ mouse"));
         if (batVal.isDouble()) {
@@ -1202,10 +1516,14 @@ private:
             profileBar_->addWidget(more);
         }
         if(pages_->currentIndex()==1 || pages_->currentIndex()==2){
-            auto* add=new QPushButton;add->setIcon(glyph("add"));add->setIconSize(QSize(27,27));add->setProperty("iconButton",true);add->setObjectName("openAddProfile");add->setAccessibleName(QStringLiteral("添加应用程序"));add->setToolTip(add->accessibleName());
+            profileBar_->addSpacing(6);
+            profileBar_->addWidget(verticalDivider(profileHost_));
+            profileBar_->addSpacing(6);
+            auto* add=new QPushButton;add->setIcon(glyph("add"));add->setIconSize(QSize(24,24));add->setProperty("iconButton",true);add->setObjectName("openAddProfile");add->setAccessibleName(QStringLiteral("添加应用程序"));add->setToolTip(add->accessibleName());
             const bool showLabel=count==1 && width()>=1100;
             if(showLabel)add->setText(add->accessibleName());
-            add->setFixedSize(showLabel?166:48,48);
+            add->setStyleSheet("QPushButton{border:1px solid transparent;border-radius:4px;background:transparent;padding:0 12px 0 8px;font-size:14px;font-weight:600;color:#fbfbfb;}QPushButton:hover{background:#333333;border-color:#777777;color:#00ead0;}");
+            add->setFixedSize(showLabel?158:44,44);
             connect(add,&QPushButton::clicked,this,[this]{profileEditor_->setVisible(!profileEditor_->isVisible());profileName_->setFocus();});profileBar_->addWidget(add);
         }
     }
@@ -1248,7 +1566,13 @@ private:
         const int percent=int(native_dpi::to_percent(dpi_->value(),false));
         dpiPercent_->setText(QString::number(percent)+"%");
         slider_->setRange(0,precise?std::max(0,int(dpiChoices_.size())-1):100);
-        slider_->setValue(precise?int(dpiChoices_.indexOf(dpi_->value())):percent);
+        int sliderPos=percent;
+        if(precise && !dpiChoices_.isEmpty()) {
+            const auto found=std::min_element(dpiChoices_.cbegin(),dpiChoices_.cend(),
+                [this](int a,int b){return qAbs(a-dpi_->value())<qAbs(b-dpi_->value());});
+            sliderPos=int(found-dpiChoices_.cbegin());
+        }
+        slider_->setValue(sliderPos);
     }
     int drawerWidth() const {return std::clamp(width()/3,352,600);}
     void resizeEvent(QResizeEvent* event)override {
@@ -1289,7 +1613,7 @@ private:
         auto* valueLayout=new QVBoxLayout;
         valueLayout->setSpacing(14);
         auto* details=new QLabel(QStringLiteral("使用 8K DPI 传感器更快速、更精准地办公，可调节指针速度和精度以适应高分辨率显示器。"));
-        details->setWordWrap(true);details->setStyleSheet("font-size:14px;");
+        details->setWordWrap(true);details->setStyleSheet("font-size:13px;color:#c6c6c6;line-height:1.4;");
         valueLayout->addWidget(details);
         extended_=new Toggle(QStringLiteral("将传感器范围扩展至 8K DPI"),dpiRow);
         extended_->setObjectName("extendedDpi");
@@ -1497,15 +1821,12 @@ private:
             });
         }
         scroll->setWidget(page);
-        auto footer=[drawerLayout](QString name,QString label){
-            auto* button=new QPushButton(label);
-            button->setObjectName(name);button->setMinimumHeight(42);
-            button->setStyleSheet("QPushButton{text-align:left;border:0;border-top:1px solid #303030;background:transparent;padding-left:8px;} QPushButton:hover{color:#00dfce;background:#202020;}");
-            drawerLayout->addWidget(button);return button;
-        };
-        auto* smart=footer("bindingSmart","SMART ACTIONS        ›");
-        auto* more=footer("bindingMore","其他动作        ›");
-        auto* custom=footer("bindingCustom","自定义快捷键        ›");
+        auto* smart=new FooterAction(QStringLiteral("SMART ACTIONS"),QStringLiteral("›"),drawer);
+        smart->setObjectName("bindingSmart");drawerLayout->addWidget(smart);
+        auto* more=new FooterAction(QStringLiteral("其他动作"),QStringLiteral("›"),drawer);
+        more->setObjectName("bindingMore");drawerLayout->addWidget(more);
+        auto* custom=new FooterAction(QStringLiteral("自定义快捷键"),QStringLiteral("›"),drawer);
+        custom->setObjectName("bindingCustom");drawerLayout->addWidget(custom);
         const QStringList prefixes{"0052","00c4","thumb.","0056","0053","00c3"};
         auto render=[this,choices,section,scroll,more,custom,smart,prefixes,filter](int index,int mode){
             {const QSignalBlocker block(filter);filter->clear();}
@@ -1515,9 +1836,9 @@ private:
                 gesture && mode==0?gestureKeys():QStringList{prefixes[index]};
             choices->setProperty("keys",keys);choices->setProperty("mode",mode);
             choices->clear();choices->setVisible(!editing);scroll->setVisible(editing);
-            more->setVisible(!wheel && !editing);more->setText(mode==1?"返回推荐        ‹":"其他动作        ›");
+            more->setVisible(!wheel && !editing);more->setText(mode==1?QStringLiteral("返回推荐"):QStringLiteral("其他动作"));
             smart->setVisible(!editing);
-            custom->setText(editing?"返回推荐        ‹":wheel?"自定义左右动作        ›":gesture?"自定义手势        ›":"自定义快捷键        ›");
+            custom->setText(editing?QStringLiteral("返回推荐"):wheel?QStringLiteral("自定义左右动作"):gesture?QStringLiteral("自定义手势"):QStringLiteral("自定义快捷键"));
             section->setText(editing?"自定义":mode==1?(gesture?"单击动作":"其他动作"):gesture?"手势预设":"推荐");
             if(editing)return;
             auto entries=globalBindings(draft_);
@@ -1539,7 +1860,11 @@ private:
             const QList<Preset> actions{{"中键",{"MouseMiddle"}},{"切换滚轮模式",{"WheelMode"}},{"任务视图",{"Super+Tab"}},
                 {"显示桌面",{"Super+D"}},{"锁定",{"Super+L"}},{"屏幕截图",{"PrintScreen"}},{"前进",{"MouseForward"}},
                 {"粘贴",{"Ctrl+V"}},{"提高音量",{"VolumeUp"}},{"重做",{"Ctrl+Y"}},{"后退",{"MouseBack"}},
-                {"复制",{"Ctrl+C"}},{"降低音量",{"VolumeDown"}},{"撤销",{"Ctrl+Z"}},{"静音",{"Mute"}},
+                {"复制",{"Ctrl+C"}},{"降低音量",{"VolumeDown"}},{"撤销",{"Ctrl+Z"}},{"全选",{"Ctrl+A"}},
+                {"保存",{"Ctrl+S"}},{"查找",{"Ctrl+F"}},{"放大",{"ZoomIn"}},{"缩小",{"ZoomOut"}},
+                {"重置缩放",{"Ctrl+0"}},{"向左滚动",{"ScrollLeft"}},{"向右滚动",{"ScrollRight"}},
+                {"新建标签页",{"Ctrl+T"}},{"关闭标签页",{"Ctrl+W"}},{"重新打开标签页",{"Ctrl+Shift+T"}},
+                {"新建窗口",{"Ctrl+N"}},{"刷新",{"Ctrl+R"}},{"静音",{"Mute"}},
                 {"播放 / 暂停",{"PlayPause"}},{"上一曲",{"PreviousTrack"}},{"下一曲",{"NextTrack"}},
                 {"上一个标签页",{"Ctrl+Shift+Tab"}},{"下一个标签页",{"Ctrl+Tab"}},{"切换应用",{"Alt+Tab"}},{"无动作",{"None"}}};
             auto add=[&](const Preset& p){append({p.name,{loo_ui::platform::actionShortcut(p.values.first())}});};
@@ -1557,13 +1882,21 @@ private:
                 entry("打开应用程序","Open","⊞","app");
                 entry("撤销","Ctrl+Z","↶");entry("重做","Ctrl+Y","↷");
                 entry("复制","Ctrl+C","❐");entry("剪切","Ctrl+X","✂");entry("粘贴","Ctrl+V","▣");
-                choices->group("鼠标与系统");
-                const QStringList edits{"Ctrl+Z","Ctrl+Y","Ctrl+C","Ctrl+X","Ctrl+V"};
+                entry("全选","Ctrl+A","▤");entry("保存","Ctrl+S","◫");entry("查找","Ctrl+F","⌕");
+                choices->group("导航与标签页");
                 for(const auto& p:actions){
                     const auto code=p.values.first();
-                    if(edits.contains(code))continue;
+                    if(QStringList{"Ctrl+T","Ctrl+W","Ctrl+Shift+T","Ctrl+N","Ctrl+R","Ctrl+Shift+Tab","Ctrl+Tab","Alt+Tab"}.contains(code))
+                        entry(p.name,code,"⇄");
+                }
+                choices->group("鼠标与系统");
+                const QStringList skipped{"Ctrl+Z","Ctrl+Y","Ctrl+C","Ctrl+X","Ctrl+V","Ctrl+A","Ctrl+S","Ctrl+F",
+                    "Ctrl+T","Ctrl+W","Ctrl+Shift+T","Ctrl+N","Ctrl+R","Ctrl+Shift+Tab","Ctrl+Tab","Alt+Tab"};
+                for(const auto& p:actions){
+                    const auto code=p.values.first();
+                    if(skipped.contains(code))continue;
                     if(code=="Mute")choices->group("媒体与窗口");
-                    entry(p.name,code,code.startsWith("Mouse")?"◉":code.contains("Volume")?"♫":"◇");
+                    entry(p.name,code,code.startsWith("Mouse")?"◉":code.contains("Volume")?"♫":code.contains("Zoom")?"⊕":"◇");
                 }
             }
             else for(const auto& code:recommended[index])for(const auto& p:actions)if(p.values.first()==code)add(p);
@@ -1689,8 +2022,9 @@ private:
         auto* templates=new QPushButton("模板");auto* manage=new QPushButton("管理");
         auto* group=new QButtonGroup(library);
         for(auto* button:{templates,manage}){
-            button->setCheckable(true);button->setFixedSize(92,42);group->addButton(button);
-            button->setStyleSheet("QPushButton{border:0;background:transparent;font-weight:600;}QPushButton:checked{color:#101010;background:#00d8c6;}");
+            button->setCheckable(true);button->setFixedSize(92,40);group->addButton(button);
+            button->setCursor(Qt::PointingHandCursor);
+            button->setStyleSheet("QPushButton{border:1px solid transparent;border-radius:4px;background:transparent;font-weight:600;color:#fbfbfb;}QPushButton:hover:!checked{background:#242424;}QPushButton:checked{color:#000000;background:#00ead0;border-color:#03baa5;}");
         }
         templates->setChecked(true);manage->setObjectName("manageActions");
         nav->addStretch();nav->addWidget(templates);nav->addWidget(manage);nav->addStretch();
@@ -1701,21 +2035,25 @@ private:
         auto* search=new QLineEdit;search->setPlaceholderText("搜索 Smart Actions");search->setClearButtonEnabled(true);
         search->setFixedWidth(270);search->setObjectName("smartSearch");bar->addWidget(search);
         auto* create=new QPushButton("＋ 创建");create->setObjectName("createSmart");
-        create->setStyleSheet("background:#00d8c6;color:#101010;border:0;padding:12px 22px;font-weight:600;");
+        create->setCursor(Qt::PointingHandCursor);
+        create->setStyleSheet("QPushButton{background:#00ead0;color:#000000;border:0;border-radius:6px;padding:10px 22px;font-weight:600;}QPushButton:hover{background:#03dbc3;}");
         bar->addWidget(create);
         auto* banner=new QWidget;auto* note=new QHBoxLayout(banner);note->setContentsMargins(20,14,14,14);
         auto* tip=new QLabel;tip->setWordWrap(true);tip->setTextFormat(Qt::PlainText);
-        banner->setStyleSheet("QWidget{background:#00dece;color:#101010;border:0;border-radius:8px;font-size:15px;}");
+        banner->setStyleSheet("QWidget{background:#00ead0;color:#000000;border:0;border-radius:8px;font-size:14px;}QLabel{background:transparent;color:#000000;font-weight:500;}");
         auto* dismiss=new QPushButton("×");dismiss->setFixedSize(32,32);dismiss->setAccessibleName("关闭提示");
-        note->addWidget(tip,1);note->addWidget(dismiss,0,Qt::AlignTop);banner->setMinimumHeight(88);
+        dismiss->setCursor(Qt::PointingHandCursor);
+        dismiss->setStyleSheet("QPushButton{background:transparent;color:#000000;border:0;border-radius:16px;font-size:18px;padding:0;}QPushButton:hover{background:rgba(0,0,0,0.14);}");
+        note->addWidget(tip,1);note->addWidget(dismiss,0,Qt::AlignTop);banner->setMinimumHeight(82);
         connect(dismiss,&QPushButton::clicked,banner,&QWidget::hide);
         content->addWidget(banner);
         auto* filters=new QHBoxLayout;
         auto* categories=new QButtonGroup(library);
-        for(const auto& label:QStringList{"全部","生产力","开发者"}){
+        for(const auto& label:QStringList{"全部","生产力","浏览器","开发者","AI"}){
             auto* tag=new QPushButton(label);tag->setCheckable(true);categories->addButton(tag);
             tag->setChecked(label=="全部");
-            tag->setStyleSheet("QPushButton{padding:6px 14px;border:0;border-radius:5px;} QPushButton:checked{background:#00dece;color:#101010;}");
+            tag->setCursor(Qt::PointingHandCursor);
+            tag->setStyleSheet("QPushButton{padding:6px 16px;border:1px solid transparent;border-radius:5px;background:#242424;color:#fbfbfb;font-size:13px;}QPushButton:hover{border-color:#595b5b;}QPushButton:checked{background:#00ead0;color:#000000;font-weight:600;}");
             filters->addWidget(tag);
         }
         filters->addStretch();content->addLayout(filters);
@@ -1751,12 +2089,22 @@ private:
                 cards->addWidget(button,count/3,count%3);++count;
             };
             if(browsing){
-                for(const auto& recipe:QList<Preset>{{"复制并新建标签页",{"Ctrl+C","Ctrl+T","Wait(200)","Ctrl+V"}},
-                        {"新建文档并粘贴",{"Ctrl+N","Wait(300)","Ctrl+V"}},{"全选并复制",{"Ctrl+A","Ctrl+C"}},
-                        {"保存并关闭标签页",{"Ctrl+S","Wait(300)","Ctrl+W"}},{"打开命令面板",{"Ctrl+Shift+P"}},
-                        {"查找选中文本",{"Ctrl+C","Ctrl+F","Ctrl+V"}}}){
+                struct Recipe { QString name; QString category; QStringList values; };
+                for(const auto& recipe:QList<Recipe>{
+                        {"复制并新建标签页","浏览器",{"Ctrl+C","Ctrl+T","Wait(200)","Ctrl+V"}},
+                        {"新建文档并粘贴","生产力",{"Ctrl+N","Wait(300)","Ctrl+V"}},
+                        {"全选并复制","生产力",{"Ctrl+A","Ctrl+C"}},
+                        {"保存并关闭标签页","浏览器",{"Ctrl+S","Wait(300)","Ctrl+W"}},
+                        {"重新打开并刷新","浏览器",{"Ctrl+Shift+T","Wait(200)","Ctrl+R"}},
+                        {"打开命令面板","开发者",{"Ctrl+Shift+P"}},
+                        {"查找选中文本","开发者",{"Ctrl+C","Ctrl+F","Ctrl+V"}},
+                        {"放大并聚焦查找","生产力",{"ZoomIn","Wait(100)","Ctrl+F"}},
+                        {"静音并暂停媒体","生产力",{"Mute","PlayPause"}},
+                        {"选择并问 AI","AI",{"Ctrl+C","Ctrl+T","Wait(300)","Text(https://gemini.google.com/)","Wait(150)","Enter"}},
+                        {"打开 Git 命令","开发者",{"Ctrl+Shift+P","Wait(150)","Text(Git: Pull)","Enter"}},
+                        {"切换窗口并复制","生产力",{"Alt+Tab","Wait(200)","Ctrl+C"}}}){
                     const auto category=categories->checkedButton()->text();
-                    if(category!="全部" && (category=="开发者")!=(recipe.name=="打开命令面板" || recipe.name=="查找选中文本"))continue;
+                    if(category!="全部" && recipe.category!=category)continue;
                     card(recipe.name,recipe.values.join("  ›  "),[this,recipe]{
                         openSmartEditor();pendingRecipe_=recipe.values.join(';');
                         recipeButton_->setText("添加模板 · "+recipe.name);recipeButton_->setToolTip(recipe.values.join("  ›  "));
@@ -1860,7 +2208,8 @@ private:
         auto* play = new QPushButton(QStringLiteral("试试看"), page); play->setObjectName(QStringLiteral("trySequence"));
         add->setStyleSheet("text-align:left;padding:14px 20px;background:#101010;border:1px solid #343434;border-radius:8px;");
         layout->addWidget(add);
-        play->setStyleSheet("background:#00d8c6;color:#101010;border-radius:8px;padding:12px 28px;");
+        play->setCursor(Qt::PointingHandCursor);
+        play->setStyleSheet("QPushButton{background:#00ead0;color:#000000;border:0;border-radius:6px;padding:11px 28px;font-weight:600;}QPushButton:hover{background:#03dbc3;}");
         buttons->addWidget(up);buttons->addWidget(down);buttons->addStretch();buttons->addWidget(play);
         layout->addLayout(buttons);
         auto* help = new QLabel(QStringLiteral("更改自动保存并生效。"), page);
@@ -2104,8 +2453,8 @@ private:
                 confirmedSettings_ = {};
                 dpi_->hide();dpiUnavailable_->show();updatePointerSummary();
                 device_->setText(QStringLiteral("设备未连接"));
-                battery_->setText(QStringLiteral("电量 —"));
-                findChild<QLabel*>("homeBattery")->setText(QStringLiteral("设备未连接"));
+                static_cast<BatteryBadge*>(battery_)->setBatteryLevel(std::nullopt, false, false);
+                static_cast<BatteryBadge*>(findChild<QLabel*>("homeBattery"))->setBatteryLevel(std::nullopt, false, false);
                 thumbInvertSupported_ = false;
                 dpi_->setEnabled(false);syncSpeedView(); slider_->setEnabled(false); shiftToggle_->setEnabled(false);shiftControl_->hide();direction_->setEnabled(false);
                 for (auto* check : checks_) check->setEnabled(false);
@@ -2526,6 +2875,13 @@ int selfTest() {
         }
         window.findChild<QPushButton*>("nav5")->click();
         if(!save("preview-easy.png"))return 15;
+        window.findChild<QPushButton*>("nav6")->click();
+        if(!save("preview-flow.png"))return 19;
+        window.findChild<QPushButton*>("homeNavigation")->click();
+        window.findChild<QPushButton*>("navSmart")->click();
+        if(!save("preview-smart.png"))return 20;
+        window.findChild<QPushButton*>("homeNavigation")->click();
+        window.findChild<QToolButton*>("openDevice")->click();
         window.findChild<QPushButton*>("nav0")->click();
         tabs->widget(0)->findChild<QPushButton*>("hotspot_1")->click();
         QEventLoop settled;

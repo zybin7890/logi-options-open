@@ -1,6 +1,7 @@
 #include "autostart_linux.hpp"
 #include "pairing_linux.hpp"
 #include "ui_prefs.hpp"
+#include "../windows-native/continuous_media.hpp"
 
 #include <array>
 #include <filesystem>
@@ -137,7 +138,22 @@ int main() {
                     json.find("\"bluetooth\":[") != std::string::npos,
                 "Pairing snapshot JSON missing expected keys");
 
-        std::cout << "PASS: Linux UI prefs (tray/HUD/Flow), Bolt 0x0003 parsers, bluetoothctl parsers, and pairing launcher selection.\n";
+        // 6. Portable continuous gesture presets & per-preset cooldowns.
+        {
+            pointer_gesture::ContinuousPreset preset;
+            preset.start(pointer_gesture::PresetKind::zoom_rotate);
+            require(preset.direction_locked(), "zoom_rotate must lock axis");
+            require(preset.move(80, 5, 1000, 60, 50) == std::optional<int>{2}, "Expected zoom_rotate right step");
+            require(!preset.move(0, 120, 1400, 60, 50).has_value(), "Locked axis must suppress orthogonal jitter");
+            preset.start(pointer_gesture::PresetKind::app_nav);
+            require(preset.cooldown_ms(1) == 100 && preset.cooldown_ms(3) == 300, "app_nav cooldown mismatch");
+            preset.start(pointer_gesture::PresetKind::media);
+            require(preset.cooldown_ms(1) == 400 && preset.cooldown_ms(3) == 0, "media cooldown mismatch");
+            require(pointer_gesture::preset_default_token(pointer_gesture::PresetKind::zoom_rotate, 0) == "ZoomReset",
+                    "zoom_rotate click default mismatch");
+        }
+
+        std::cout << "PASS: Linux UI prefs (tray/HUD/Flow), Bolt 0x0003 parsers, bluetoothctl parsers, continuous gestures, and pairing launcher selection.\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

@@ -367,7 +367,7 @@ BOOL WINAPI console_event(DWORD event) {
 }
 
 enum class Gesture { tap, left, right, up, down };
-enum class Operation { keys, lock, minimize, maximize, wheel_mode, scroll_left, scroll_right, zoom_in, zoom_out,
+enum class Operation { keys, lock, minimize, maximize, wheel_mode, scroll_left, scroll_right, scroll_up, scroll_down, zoom_in, zoom_out,
                        pan, wait, text, open, ring, folder, continuous_media, key_down, key_up,
                        app_foreground, app_close, app_maximize, app_minimize, advanced_click, dpi_toggle, system, capture,
                        date_time, widget, host_switch, zoom_reset, rotate_left, rotate_right, continuous_preset };
@@ -648,6 +648,8 @@ bool parse_action(std::wstring_view chord, Action& action) {
     else if (chord == L"WheelMode") action.operation = Operation::wheel_mode;
     else if (chord == L"ScrollLeft") action.operation = Operation::scroll_left;
     else if (chord == L"ScrollRight") action.operation = Operation::scroll_right;
+    else if (chord == L"ScrollUp") action.operation = Operation::scroll_up;
+    else if (chord == L"ScrollDown") action.operation = Operation::scroll_down;
     else if (chord == L"ZoomIn") action.operation = Operation::zoom_in;
     else if (chord == L"ZoomOut") action.operation = Operation::zoom_out;
     else if (chord == L"ZoomReset") action.operation = Operation::zoom_reset;
@@ -1451,6 +1453,9 @@ bool execute(const Action& action, logi::Mouse* device, InputContext* resulting_
     if (action.operation == Operation::scroll_left || action.operation == Operation::scroll_right) {
         return scroll(action.operation == Operation::scroll_left ? -1 : 1, 0);
     }
+    if (action.operation == Operation::scroll_up || action.operation == Operation::scroll_down) {
+        return scroll(0, action.operation == Operation::scroll_up ? 1 : -1);
+    }
     if (action.operation == Operation::zoom_in || action.operation == Operation::zoom_out) {
         return zoom(action.operation == Operation::zoom_in ? 1 : -1);
     }
@@ -1917,10 +1922,42 @@ void trace_binding(unsigned id,const Binding* binding,Gesture gesture) {
     trace_mapping(id,disabled?TraceStage::disabled:TraceStage::dispatch,gesture);
 }
 
+const Binding* preset_fallback_binding(pointer_gesture::PresetKind kind, Gesture gesture) {
+    static const auto table = [] {
+        std::array<std::array<Binding, 5>, 7> rows{};
+        for (unsigned k = 0; k < 7; ++k) {
+            const auto pk = static_cast<pointer_gesture::PresetKind>(k + 1);
+            for (unsigned g = 0; g < 5; ++g) {
+                const auto token = pointer_gesture::preset_default_token(pk, static_cast<int>(g));
+                if (token.empty()) continue;
+                std::wstring wide(token.begin(), token.end());
+                Action action{};
+                if (parse_action(wide, action)) {
+                    rows[k][g].gesture = static_cast<Gesture>(g);
+                    rows[k][g].actions.push_back(std::move(action));
+                }
+            }
+        }
+        return rows;
+    }();
+    const auto ki = static_cast<std::size_t>(kind);
+    const auto gi = static_cast<std::size_t>(gesture);
+    if (ki < 1 || ki > table.size() || gi >= 5) return nullptr;
+    const auto& b = table[ki - 1][gi];
+    return b.actions.empty() ? nullptr : &b;
+}
+
 void fire(logi::Mouse& mouse,const Control& control,Gesture gesture,Sequences& sequences) {
     const auto* binding=control.captured[static_cast<std::size_t>(gesture)];
     trace_binding(control.id,binding,gesture);
-    if(binding)sequences.start(*binding,mouse,control.owner);
+    if(binding) {
+        sequences.start(*binding,mouse,control.owner);
+        return;
+    }
+    if(control.continuous_preset && gesture!=Gesture::tap) {
+        if(const auto* fallback=preset_fallback_binding(control.preset.kind(),gesture))
+            sequences.start(*fallback,mouse,control.owner);
+    }
 }
 
 bool valid_media_bindings(const std::vector<Binding>& bindings) {

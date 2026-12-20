@@ -52,6 +52,7 @@ struct ImportSummary {
         };
         std::ostringstream out;
         out << "{\"imported\":true,\"profiles\":" << snapshot.profile_count
+            << ",\"macros\":" << snapshot.macro_count
             << ",\"target\":" << esc(target.string())
             << ",\"dpi\":" << opt_num(dpi)
             << ",\"high_res_sensor\":" << opt_bool(snapshot.high_res_dpi)
