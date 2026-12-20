@@ -13,15 +13,15 @@
 namespace loo_ui {
 namespace {
 const QColor background("#191919"), surface("#000000"), hoverSurface("#141414"),
-    cardBorder("#242424"), mutedInk("#b8b8b8"), accent("#00ead0"), accentBorder("#03baa5");
+    accent("#00ead0");
 struct Point { double x, y; int align, width; const char* caption; };
 constexpr std::array buttonPoints{
-    Point{.68,.18,1,92,"滚轮按钮"}, Point{.79,.37,1,92,"顶部按钮"},
-    Point{.50,.48,1,100,"拇指滚轮"}, Point{.365,.45,-1,92,"前进按钮"},
-    Point{.42,.555,0,92,"后退按钮"}, Point{.075,.595,-1,96,"拇指按钮"}};
+    Point{.725,.17,1,92,"滚轮按钮"}, Point{.775,.385,1,92,"顶部按钮"},
+    Point{.545,.515,1,100,"拇指滚轮"}, Point{.395,.435,-1,92,"前进按钮"},
+    Point{.455,.595,0,92,"后退按钮"}, Point{.185,.58,-1,96,"拇指按钮"}};
 constexpr std::array pointerPoints{
-    Point{.68,.18,1,148,"滚轮"}, Point{.78,.56,1,138,"指针速度"},
-    Point{.50,.48,-1,136,"拇指滚轮"}};
+    Point{.725,.17,1,146,"滚轮"}, Point{.735,.55,1,134,"指针速度"},
+    Point{.545,.515,-1,134,"拇指滚轮"}};
 std::span<const Point> points(DeviceMode mode) {
     return mode==DeviceMode::Buttons?std::span<const Point>(buttonPoints):std::span<const Point>(pointerPoints);
 }
@@ -37,7 +37,7 @@ public:
     QString title,detail;
     bool active{};
     int cardWidth(int minimum) const {
-        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(11);
+        QFont heading=font();heading.setWeight(QFont::Medium);heading.setPixelSize(12);
         QFont body=font();body.setWeight(QFont::DemiBold);body.setPixelSize(13);
         int width=minimum;
         for(const auto& line:title.split('\n'))width=std::max(width,QFontMetrics(heading).horizontalAdvance(line)+28);
@@ -45,7 +45,7 @@ public:
         return std::min(width,216);
     }
     int cardHeight(int width) const {
-        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(11);
+        QFont heading=font();heading.setWeight(QFont::Medium);heading.setPixelSize(12);
         QFont body=font();body.setWeight(QFont::DemiBold);body.setPixelSize(13);
         const int titleHeight=std::min(QFontMetrics(heading).boundingRect(QRect(0,0,width-28,1000),Qt::TextWordWrap,title).height(),QFontMetrics(heading).height()*2);
         const int detailHeight=detail.isEmpty()?0:std::min(QFontMetrics(body).boundingRect(QRect(0,0,width-28,1000),Qt::TextWordWrap,detail).height(),QFontMetrics(body).height()*4)+3;
@@ -63,16 +63,16 @@ protected:
         const bool hot=hasFocus()||underMouse();
         const QRectF box=QRectF(rect()).adjusted(1,1,-1,-1);
         p.setBrush(active?accent:hot?hoverSurface:surface);
-        p.setPen(QPen(hasFocus()?accent:active?accentBorder:hot?QColor("#595b5b"):cardBorder,hasFocus()?2:1));
-        p.drawRoundedRect(box,6,6);
-        p.setPen(active?QColor("#002924"):mutedInk);
-        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(11);p.setFont(heading);
+        p.setPen(hasFocus()?QPen(accent,2):Qt::NoPen);
+        p.drawRoundedRect(box,5,5);
+        p.setPen(active?QColor("#000000"):QColor("#d4d4d4"));
+        QFont heading=font();heading.setWeight(QFont::Medium);heading.setPixelSize(12);p.setFont(heading);
         const QFontMetrics headingMetrics(heading);
         const int titleHeight=std::min(headingMetrics.boundingRect(QRect(0,0,width()-28,1000),Qt::TextWordWrap,title).height(),headingMetrics.height()*2);
         p.save();p.setClipRect(QRect(14,10,width()-28,titleHeight));
         p.drawText(QRect(14,10,width()-28,titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,title);p.restore();
         QFont body=font();body.setWeight(QFont::DemiBold);body.setPixelSize(13);p.setFont(body);
-        p.setPen(active?QColor("#001412"):QColor("#fbfbfb"));
+        p.setPen(active?QColor("#000000"):QColor("#ffffff"));
         p.drawText(QRect(14,13+titleHeight,width()-28,height()-22-titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,detail);
     }
 private:
@@ -133,9 +133,11 @@ void DeviceCanvas::rebuild() {
             connect(button,&QPushButton::clicked,this,[this,i]{activate(i);});button->show();
         }
         cards_.append(card);pins_.append(pin);
+        pin->raise();
         if(i)QWidget::setTabOrder(cards_[i-1],card);
     }
     setLabels(labels_);setSelected(selected_);
+    for(auto* pin:pins_)pin->raise();
 }
 void DeviceCanvas::activate(int index){setSelected(index);if(selected)selected(index);}
 void DeviceCanvas::resizeEvent(QResizeEvent* event){QWidget::resizeEvent(event);arrange();}
@@ -157,9 +159,12 @@ void DeviceCanvas::arrange() {
         auto* card=static_cast<ControlButton*>(cards_[i]);
         const int w=card->cardWidth(definitions[i].width),h=card->cardHeight(w);
         const auto pin=anchors_[i];
-        const int x=qRound(definitions[i].align<0?pin.x()-w-24:definitions[i].align==0?pin.x()-w/2+4:pin.x()+28);
+        int x=qRound(definitions[i].align<0?pin.x()-22-w:definitions[i].align==0?pin.x()-w/2+4:pin.x()+22);
         const int y=qRound(definitions[i].align==0?pin.y()+29:pin.y()-h/2);
-        positions.append(QRect(std::clamp(x,margin,std::max(margin,width()-margin-w)),std::clamp(y,margin,std::max(margin,height()-margin-h)),w,h));
+        x=std::clamp(x,margin,std::max(margin,width()-margin-w));
+        if(definitions[i].align<0 && x+w>qRound(pin.x())-22)x=std::max(margin,qRound(pin.x())-22-w);
+        if(definitions[i].align>0 && x<qRound(pin.x())+22)x=std::min(std::max(margin,width()-margin-w),qRound(pin.x())+22);
+        positions.append(QRect(x,std::clamp(y,margin,std::max(margin,height()-margin-h)),w,h));
     }
     QVector<int> order;
     for(int i=0;i<cards_.size();++i)order.append(i);
@@ -171,7 +176,15 @@ void DeviceCanvas::arrange() {
             if(box.adjusted(-gap,-gap,gap,gap).intersects(above))box.moveTop(above.bottom()+gap+1);
         }
     }
-    for(int i=0;i<cards_.size();++i)cards_[i]->setGeometry(positions[i]);
+    for(int i=0;i<cards_.size();++i) {
+        auto& box=positions[i];
+        const auto pin=anchors_[i];
+        if(definitions[i].align<0 && box.right()>qRound(pin.x())-22)box.moveRight(std::max(margin+box.width()-1,qRound(pin.x())-22));
+        if(definitions[i].align>0 && box.left()<qRound(pin.x())+22)box.moveLeft(std::min(std::max(margin,width()-margin-box.width()),qRound(pin.x())+22));
+        box.moveTop(std::clamp(box.top(),margin,std::max(margin,height()-margin-box.height())));
+        cards_[i]->setGeometry(box);
+    }
+    for(auto* pin:pins_)pin->raise();
     update();
 }
 void DeviceCanvas::paintEvent(QPaintEvent*) {
@@ -197,7 +210,7 @@ void DeviceCanvas::paintEvent(QPaintEvent*) {
             const qreal spread=i*4.0;
             const int alpha=i==3?22:i==2?34:46;
             p.setBrush(QColor(0,0,0,alpha));
-            p.drawRoundedRect(r.adjusted(-spread*0.35,spread*0.25,spread*0.55,spread*0.85),6+i*2,6+i*2);
+            p.drawRoundedRect(r.adjusted(-spread*0.35,spread*0.25,spread*0.55,spread*0.85),5+i*2,5+i*2);
         }
     }
 }
