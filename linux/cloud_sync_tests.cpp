@@ -189,12 +189,33 @@ int run_engine_tests() {
     const auto apply_target = fixture.root / "applied.ini";
     {
         std::ofstream f(apply_target, std::ios::binary);
-        f << "[global]\n0053=MouseBack\n";
+        f.write(reinterpret_cast<const char*>(one.data()),one.size());
     }
     apply_downloaded_mappings(apply_target, two, one, true);
     const auto applied_snapshot = build_local_snapshot(apply_target);
     check(applied_snapshot == two, "apply_downloaded_mappings did not persist package");
     check(fs::exists(fixture.root / "sync-backups"), "Recovery backup directory missing");
+
+    check(!Options{}.automatic, "Folder sync must be opt-in");
+    const auto root=fixture.root/"sync-backups";
+    const auto recovery=fs::directory_iterator(root)->path();
+    const auto rollbackSnapshot=build_local_snapshot(recovery);
+    check(rollbackSnapshot==one,"Pre-download recovery contents changed");
+    apply_downloaded_mappings(apply_target,rollbackSnapshot,applied_snapshot,true);
+    check(build_local_snapshot(apply_target)==one,"Recovery failed to restore DPI and bindings");
+    const auto broken=fixture.root/"BrokenDrive";
+    fs::create_directories(broken/"Logi Options Open");
+    const auto target=broken/"Logi Options Open"/"settings.logi";
+    std::ofstream(target,std::ios::binary)<<"# Logi Options Open backup v1\n# setting.dpi=3100\n";
+    Options corrupted;
+    corrupted.folder=broken;
+    rejected([&]{synchronize(apply_target,corrupted,one,Mode::prefer_remote);});
+    check(build_local_snapshot(apply_target)==one,"Corrupt package replaced local mappings");
+    fs::remove(target);
+    write_onedrive(broken,two,{});
+    check(synchronize(apply_target,corrupted,one,Mode::prefer_remote).status==Status::download,
+          "A valid replacement must work after a corrupt package");
+    std::cout<<"PASS: opt-in default, truncated folder package rejected, valid retry, pre-download rollback.\n";
 
     // Simulated mounted drive only. No real user file or provider is accessed.
     Options isolated;

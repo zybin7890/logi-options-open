@@ -10,7 +10,11 @@
 
 namespace loo {
 inline constexpr char notice_text[] =
+#ifdef __linux__
+    "logi-option-open is an independent third-party project. It is not affiliated "
+#else
     "Logi Options Open is an independent third-party project. It is not affiliated "
+#endif
     "with, endorsed by, or supported by Logitech.\n\n"
     "This is immature, experimental software. Features are incomplete and bugs may "
     "temporarily interrupt custom buttons, scrolling or gestures. Linux hardware "

@@ -20,7 +20,7 @@ from gi.repository import Gio, GLib
 NAME = 'org.gnome.Mutter.RemoteDesktop'
 INTERFACE = NAME + '.Session'
 EVENT = struct.Struct('llHHi')
-EXPECTED_NAME = 'Logi Options Open virtual input'
+EXPECTED_NAME = 'logi-option-open virtual input'
 connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 session = connection.call_sync(NAME, '/org/gnome/Mutter/RemoteDesktop', NAME, 'CreateSession',
                                None, GLib.VariantType.new('(o)'), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]

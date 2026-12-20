@@ -165,7 +165,7 @@ public:
         for(int button:{BTN_LEFT,BTN_RIGHT,BTN_MIDDLE,BTN_SIDE,BTN_EXTRA})capability(UI_SET_KEYBIT,button);
         for(int axis:{REL_WHEEL,REL_HWHEEL,REL_X,REL_Y})capability(UI_SET_RELBIT,axis);
         uinput_setup setup{};setup.id.bustype=BUS_VIRTUAL;setup.id.vendor=0x1209;setup.id.product=1;
-        std::strncpy(setup.name,"Logi Options Open virtual input",sizeof(setup.name)-1);
+        std::strncpy(setup.name,"logi-option-open virtual input",sizeof(setup.name)-1);
         if(ioctl(fd.value,UI_DEV_SETUP,&setup)<0||ioctl(fd.value,UI_DEV_CREATE)<0)throw std::runtime_error("Cannot create uinput device");
         created=true;char name[128]{};if(ioctl(fd.value,UI_GET_SYSNAME(sizeof(name)),name)>=0)kernel_name=name;
     }

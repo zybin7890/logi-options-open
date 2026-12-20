@@ -35,7 +35,7 @@ int main(int argc,char** argv) {
     };
     wl_registry_add_listener(registry,&listener,&input);wl_display_roundtrip(display);
     if(!input){std::cerr<<"KWin fake-input keyboard protocol unavailable\n";wl_display_disconnect(display);return 1;}
-    org_kde_kwin_fake_input_authenticate(input,"Logi Options Open isolated CI","Forward observed production uinput events to virtual KWin for native Wayland acceptance");
+    org_kde_kwin_fake_input_authenticate(input,"logi-option-open isolated CI","Forward observed production uinput events to virtual KWin for native Wayland acceptance");
     wl_display_roundtrip(display);
     struct Device {int fd{-1};std::unique_ptr<QSocketNotifier> notifier;~Device(){notifier.reset();if(fd>=0)::close(fd);}};
     std::map<QString,std::unique_ptr<Device>> devices;unsigned long events{},frames{};
@@ -45,7 +45,7 @@ int main(int argc,char** argv) {
         for(const auto& event:QDir("/dev/input").entryList({"event*"},QDir::System|QDir::Files)) {
             const auto path="/dev/input/"+event;if(devices.contains(path))continue;
             QFile name("/sys/class/input/"+event+"/device/name");if(!name.open(QIODevice::ReadOnly))continue;
-            if(name.readAll().trimmed()!="Logi Options Open virtual input")continue;
+            if(name.readAll().trimmed()!="logi-option-open virtual input")continue;
             const int fd=::open(path.toLocal8Bit().constData(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);if(fd<0)continue;
             auto device=std::make_unique<Device>();device->fd=fd;
             device->notifier=std::make_unique<QSocketNotifier>(fd,QSocketNotifier::Read);

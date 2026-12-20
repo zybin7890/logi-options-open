@@ -1362,7 +1362,7 @@ struct LoopbackListener {
                 : std::nullopt;
             std::string message = reply ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 400 Bad Request\r\n";
             message += "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
-            message += reply ? "Return to Logi Options Open to finish." : "Invalid authorization callback.";
+            message += reply ? "Return to logi-option-open to finish." : "Invalid authorization callback.";
             static_cast<void>(::send(peer.value, message.data(), message.size(), MSG_NOSIGNAL));
             if (reply) {
                 require(!reply->denied, "Google authorization was declined.");

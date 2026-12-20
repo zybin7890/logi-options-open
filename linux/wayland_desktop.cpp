@@ -107,7 +107,7 @@ struct WaylandDesktop::Impl {
         capability_reason.clear();
         if(!proxy)return;
         gchar* current=g_dbus_proxy_get_name_owner(proxy);owner=current?current:"";g_free(current);
-        if(owner.empty()){unavailable="Install and enable the native GNOME or KDE Logi Options Open desktop bridge";return;}
+        if(owner.empty()){unavailable="Install and enable the native GNOME or KDE logi-option-open desktop bridge";return;}
         auto reply=call("GetCapabilities",nullptr,G_VARIANT_TYPE("(a{sv})"));
         GVariant* raw{};g_variant_get(reply.get(),"(@a{sv})",&raw);Variant caps(raw,g_variant_unref);
         guint32 version{};gboolean value{};

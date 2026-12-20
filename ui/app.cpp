@@ -2780,6 +2780,9 @@ int main(int argc, char** argv) {
     }
     uiFont.setPointSize(10);uiFont.setStyleStrategy(QFont::PreferAntialias);application.setFont(uiFont);
     QCoreApplication::setApplicationName(QStringLiteral("logi-options-open"));
+#ifdef Q_OS_LINUX
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("logi-option-open"));
+#endif
     QCoreApplication::setApplicationVersion(QStringLiteral(LOGI_OPEN_VERSION));
 #ifdef LOGI_GUI_TEST
     qputenv("LOGI_GUI_TRACE","1");
