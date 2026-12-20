@@ -167,7 +167,7 @@ class Provider final : public QObject,protected QDBusContext {
         }
         return clients[owner];
     }
-    QStringList actionId(const Client& client,const Shortcut& shortcut)const{return {client.component,shortcut.action,"Logi Options Open",shortcut.token};}
+    QStringList actionId(const Client& client,const Shortcut& shortcut)const{return {client.component,shortcut.action,"logi-option-open",shortcut.token};}
     void remove(Client& entry) {
         for(const auto& shortcut:entry.shortcuts)accel("unregister",{entry.component,shortcut.action});
         entry.shortcuts.clear();entry.pending.clear();

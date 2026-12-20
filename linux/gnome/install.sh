@@ -27,7 +27,7 @@ case "${1:---help}" in
     gnome-extensions disable "$uuid"
     ;;
   --help)
-    printf '%s\n' 'Optional GNOME Shell 46+ integration for Logi Options Open.' \
+    printf '%s\n' 'Optional GNOME Shell 46+ integration for logi-option-open.' \
       'Third-party, unaffiliated with Logitech, experimental.' \
       'Enabling permits this bridge to read foreground app identity, reserve requested global shortcuts and replace clipboard text.' \
       'No extension is installed or enabled by the application automatically.' \

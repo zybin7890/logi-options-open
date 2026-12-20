@@ -3,6 +3,7 @@
 #include "desktop.hpp"
 #include "mouse.hpp"
 #include "ui_prefs.hpp"
+#include "../windows-native/continuous_media.hpp"
 #include <linux/uinput.h>
 #include <sys/file.h>
 #include <sys/prctl.h>
@@ -165,7 +166,7 @@ public:
         for(int button:{BTN_LEFT,BTN_RIGHT,BTN_MIDDLE,BTN_SIDE,BTN_EXTRA})capability(UI_SET_KEYBIT,button);
         for(int axis:{REL_WHEEL,REL_HWHEEL,REL_X,REL_Y})capability(UI_SET_RELBIT,axis);
         uinput_setup setup{};setup.id.bustype=BUS_VIRTUAL;setup.id.vendor=0x1209;setup.id.product=1;
-        std::strncpy(setup.name,"Logi Options Open virtual input",sizeof(setup.name)-1);
+        std::strncpy(setup.name,"logi-option-open virtual input",sizeof(setup.name)-1);
         if(ioctl(fd.value,UI_DEV_SETUP,&setup)<0||ioctl(fd.value,UI_DEV_CREATE)<0)throw std::runtime_error("Cannot create uinput device");
         created=true;char name[128]{};if(ioctl(fd.value,UI_GET_SYSNAME(sizeof(name)),name)>=0)kernel_name=name;
     }
@@ -346,12 +347,57 @@ public:
     void action(const Action& action,const std::filesystem::path& config)override{
         if(action.operation==Op::text){desktop.type_text(action.text);return;}
         if(action.operation==Op::open){launch({"xdg-open",action.text});return;}
+        if(action.operation==Op::launch){
+            if(!std::filesystem::is_regular_file(action.text) || access(action.text.c_str(),X_OK)!=0)
+                throw std::runtime_error("Application unavailable or not executable");
+            launch({action.text});return;
+        }
         if(action.operation==Op::ring||action.operation==Op::folder){preview_ring(config,action.operation==Op::folder?action.text:std::string{});return;}
         throw std::runtime_error("Unsupported desktop action");
     }
 };
 struct Pending{std::vector<Action> actions;std::size_t next{};Clock::time_point due{};unsigned id{};};
-struct State{bool down{},skip_first{},gesture_active{};int x{},y{};unsigned held_button{};std::vector<std::string> context;};
+struct State{
+    bool down{},skip_first{},gesture_active{},pan_mode{},pan_scrolled{},continuous_media{},continuous_preset{};
+    int x{},y{},pan_x{},pan_y{};
+    unsigned held_button{};
+    pointer_gesture::ContinuousMedia media{};
+    pointer_gesture::ContinuousPreset preset{};
+    std::vector<std::string> context;
+};
+bool is_single_key(const std::vector<Action>* seq,unsigned code){
+    return seq&&seq->size()==1&&(*seq)[0].operation==Op::keys&&(*seq)[0].keys.size()==1&&(*seq)[0].keys[0]==code;
+}
+bool is_key_chord(const std::vector<Action>* seq,std::initializer_list<unsigned> codes){
+    if(!seq||seq->size()!=1||(*seq)[0].operation!=Op::keys||(*seq)[0].keys.size()!=codes.size())return false;
+    std::vector<unsigned> a=(*seq)[0].keys,b(codes);
+    std::ranges::sort(a);std::ranges::sort(b);return a==b;
+}
+bool is_scroll_dir(const std::vector<Action>* seq,Op op,int sign){
+    return seq&&seq->size()==1&&(*seq)[0].operation==op&&(*seq)[0].value==sign;
+}
+std::uint64_t steady_ms(){
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+}
+std::optional<pointer_gesture::PresetKind> detect_continuous_preset(const Config& config,unsigned id,const std::vector<std::string>& context){
+    const auto* l=lookup(config,{id,Direction::left},context);
+    const auto* r=lookup(config,{id,Direction::right},context);
+    const auto* u=lookup(config,{id,Direction::up},context);
+    const auto* d=lookup(config,{id,Direction::down},context);
+    if(is_single_key(l,KEY_PREVIOUSSONG)&&is_single_key(r,KEY_NEXTSONG)&&is_single_key(u,KEY_VOLUMEUP)&&is_single_key(d,KEY_VOLUMEDOWN))
+        return pointer_gesture::PresetKind::media;
+    if(is_scroll_dir(l,Op::scroll_x,-1)&&is_scroll_dir(r,Op::scroll_x,1)&&is_scroll_dir(u,Op::scroll_y,1)&&is_scroll_dir(d,Op::scroll_y,-1))
+        return pointer_gesture::PresetKind::pan;
+    if(is_key_chord(u,{KEY_LEFTCTRL,KEY_EQUAL})&&is_key_chord(d,{KEY_LEFTCTRL,KEY_MINUS}))
+        return pointer_gesture::PresetKind::zoom_rotate;
+    if(is_key_chord(l,{KEY_LEFTCTRL,KEY_LEFTALT,KEY_LEFT})&&is_key_chord(r,{KEY_LEFTCTRL,KEY_LEFTALT,KEY_RIGHT}))
+        return pointer_gesture::PresetKind::virtual_desktops;
+    if(is_key_chord(l,{KEY_LEFTCTRL,KEY_LEFTMETA,KEY_LEFT})&&is_key_chord(r,{KEY_LEFTCTRL,KEY_LEFTMETA,KEY_RIGHT}))
+        return pointer_gesture::PresetKind::virtual_desktops;
+    if(is_key_chord(l,{KEY_LEFTALT,KEY_LEFTSHIFT,KEY_TAB})&&is_key_chord(r,{KEY_LEFTALT,KEY_TAB}))
+        return pointer_gesture::PresetKind::app_nav;
+    return std::nullopt;
+}
 std::vector<Action> fallback(unsigned id){
     if(id==0x52)return actions("MouseMiddle");if(id==0x53)return actions("MouseBack");if(id==0x56)return actions("MouseForward");if(id==0xc4)return actions("WheelMode");return {};
 }
@@ -555,23 +601,67 @@ int run_with(const std::filesystem::path& config_file,DeviceBackend& device,Inpu
                 for(const auto& [id,xy]:controls){
                     if(id==thumb)continue;auto& s=state[id];const bool down=std::ranges::find(event.buttons,id)!=event.buttons.end();
                     if(down&&!s.down){
-                        s={true,true,false,0,0,0,hooks.foreground()};
+                        s={};s.down=true;s.skip_first=true;s.context=hooks.foreground();
                         for(auto direction:{Direction::left,Direction::right,Direction::up,Direction::down})
                             s.gesture_active|=lookup(config,{id,direction},s.context)!=nullptr;
                         auto sequence=choose({id,Direction::tap},s.context);
+                        if(s.gesture_active){
+                            if(const auto preset_kind=detect_continuous_preset(config,id,s.context)){
+                                if(*preset_kind==pointer_gesture::PresetKind::media)s.continuous_media=true;
+                                else if(*preset_kind==pointer_gesture::PresetKind::pan)s.pan_mode=true;
+                                else{s.continuous_preset=true;s.preset.start(*preset_kind);}
+                            }
+                        }
                         if(auto button=held_mouse(sequence);button&&!s.gesture_active){s.held_button=button;key_down(button);}
                         else if(!s.gesture_active&&!sequence.empty())queue(std::move(sequence));
                     }
                     if(!down&&s.down){
                         if(s.held_button)key_up(s.held_button);
-                        if(s.gesture_active){auto sequence=choose({id,gesture(s.x,s.y,device.threshold())},s.context);if(!sequence.empty())queue(std::move(sequence));}s={};
+                        if(s.pan_mode){
+                            if(!s.pan_scrolled){auto sequence=choose({id,Direction::tap},s.context);if(!sequence.empty())queue(std::move(sequence));}
+                        }else if(s.continuous_media){
+                            if(!s.media.engaged()){auto sequence=choose({id,Direction::tap},s.context);if(!sequence.empty())queue(std::move(sequence));}
+                        }else if(s.continuous_preset){
+                            if(!s.preset.engaged()){auto sequence=choose({id,Direction::tap},s.context);if(!sequence.empty())queue(std::move(sequence));}
+                        }else if(s.gesture_active){
+                            auto sequence=choose({id,gesture(s.x,s.y,device.threshold())},s.context);if(!sequence.empty())queue(std::move(sequence));
+                        }
+                        s={};
                     }
                 }
             }else if(event.kind==DeviceEvent::Kind::motion){
                 for(auto& [id,s]:state)if(s.down&&controls[id]){
                     if(s.skip_first){s.skip_first=false;continue;}
-                    if(s.gesture_active){s.x=std::clamp(s.x+event.x,-100000,100000);s.y=std::clamp(s.y+event.y,-100000,100000);}
-                    else{input.relative(REL_X,event.x);input.relative(REL_Y,event.y);input.sync();}
+                    if(s.pan_mode){
+                        const int step=std::max(16,static_cast<int>(device.threshold()*3/4));
+                        s.pan_x=std::clamp(s.pan_x+event.x,-100000,100000);
+                        s.pan_y=std::clamp(s.pan_y+event.y,-100000,100000);
+                        const int hx=s.pan_x/step;s.pan_x%=step;
+                        const int vy=s.pan_y/step;s.pan_y%=step;
+                        if(hx||vy){
+                            s.pan_scrolled=true;
+                            if(hx)input.relative(REL_HWHEEL,hx);
+                            if(vy)input.relative(REL_WHEEL,-vy);
+                            input.sync();
+                        }
+                    }else if(s.continuous_media){
+                        const int thr=static_cast<int>(device.threshold());
+                        if(const auto dir=s.media.move(event.x,event.y,steady_ms(),thr,thr)){
+                            auto sequence=choose({id,static_cast<Direction>(*dir)},s.context);
+                            if(!sequence.empty())queue(std::move(sequence));
+                        }
+                    }else if(s.continuous_preset){
+                        const int thr=static_cast<int>(device.threshold());
+                        if(const auto dir=s.preset.move(event.x,event.y,steady_ms(),thr,thr)){
+                            auto sequence=choose({id,static_cast<Direction>(*dir)},s.context);
+                            if(!sequence.empty())queue(std::move(sequence));
+                        }
+                    }else if(s.gesture_active){
+                        s.x=std::clamp(s.x+event.x,-100000,100000);
+                        s.y=std::clamp(s.y+event.y,-100000,100000);
+                    }else{
+                        input.relative(REL_X,event.x);input.relative(REL_Y,event.y);input.sync();
+                    }
                 }
             }
         }

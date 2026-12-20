@@ -882,7 +882,13 @@ void update_agents(App& app, bool force);
 void read_config(App& app);
 void io(App& app, std::vector<std::pair<unsigned,unsigned>> changes, unsigned host,bool only_dpi=false);
 
-void restore_from_tray(App& app) {
+constexpr int tray_advanced=31990;
+void restore_from_tray(App& app, bool advanced=false) {
+    const auto main_ui=app.directory/L"loo.exe";
+    if(!advanced && GetFileAttributesW(main_ui.c_str())!=INVALID_FILE_ATTRIBUTES) {
+        if(reinterpret_cast<INT_PTR>(ShellExecuteW(app.window,L"open",main_ui.c_str(),nullptr,
+                                                   app.directory.c_str(),SW_SHOWNORMAL))>32)return;
+    }
     if (!app.window) return;
     const bool reopening=!app.ui_active || IsIconic(app.window) || !IsWindowVisible(app.window);
     update_agents(app, false);
@@ -911,7 +917,9 @@ void show_tray_menu(App& app) {
         AppendMenuW(hosts, MF_STRING | (paired && !current && !app.native && !app.official ? MF_ENABLED : MF_GRAYED),
                     tray_host_1 + static_cast<int>(slot - 1), label_text.c_str());
     }
-    AppendMenuW(menu, MF_STRING, tray_open, tr(L"打开 LogiNative 主界面", L"Open LogiNative"));
+    AppendMenuW(menu, MF_STRING, tray_open, tr(L"打开 loo", L"Open loo"));
+    if(GetFileAttributesW((app.directory/L"loo.exe").c_str())!=INVALID_FILE_ATTRIBUTES)
+        AppendMenuW(menu,MF_STRING,tray_advanced,tr(L"loo 高级设置",L"loo advanced settings"));
     AppendMenuW(menu, MF_STRING, tray_refresh, tr(L"刷新设备状态", L"Refresh Device"));
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(hosts), tr(L"Easy-Switch 主机切换", L"Easy-Switch Host"));
     AppendMenuW(menu, MF_STRING | (app.ui.flow_enabled ? MF_CHECKED : MF_UNCHECKED),
@@ -919,7 +927,7 @@ void show_tray_menu(App& app) {
     AppendMenuW(menu, MF_STRING, tray_toggle_trial,
                 app.native ? tr(L"停止设备服务", L"Stop Device Service") : tr(L"启动设备服务", L"Start Device Service"));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, tray_exit, tr(L"退出 LogiNative", L"Exit LogiNative"));
+    AppendMenuW(menu, MF_STRING, tray_exit, tr(L"退出 loo", L"Exit loo"));
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -3993,6 +4001,9 @@ void click(App& app,int id) {
         render(app);
         break;
     }
+    case tray_advanced:
+        restore_from_tray(app,true);
+        break;
     case tray_open:
         restore_from_tray(app);
         break;
@@ -5251,7 +5262,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,wchar_t*,int show) {
         if (!RegisterClassW(&wc)) return 1;
         constexpr DWORD style=WS_POPUP|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN;
         const int width=px(client_width),height=px(client_height);
-        const auto window=CreateWindowExW(0,wc.lpszClassName,L"LogiNative · MX Master 3S",style,
+        const auto window=CreateWindowExW(0,wc.lpszClassName,L"loo · MX Master 3S",style,
             work.left+(work.right-work.left-width)/2,work.top+(work.bottom-work.top-height)/2,
             width,height,nullptr,nullptr,instance,&app);
         if (!window) return 1;

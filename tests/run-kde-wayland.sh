@@ -36,7 +36,7 @@ mkdir -p "$XDG_DATA_HOME/applications"
 cat >"$XDG_DATA_HOME/applications/org.logi.OptionsOpen.InputTest.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Logi Options Open isolated input test
+Name=logi-option-open isolated input test
 Exec=$bindir/logi-kde-input-forwarder
 NoDisplay=true
 X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
@@ -78,9 +78,13 @@ if [[ "${LOGI_TEST_ALLOW_DEVICE_ACL:-}" == 1 ]]; then
         while kill -0 "${pids[0]}" 2>/dev/null; do
             for name in /sys/class/input/event*/device/name; do
                 [[ -f "$name" ]] || continue
-                [[ "$(cat "$name")" == "Logi Options Open virtual input" ]] || continue
+                [[ "$(cat "$name")" == "logi-option-open virtual input" ]] || continue
                 event="${name%/device/name}"; event="${event##*/}"
-                sudo -n setfacl -m "u:$(id -u):r" "/dev/input/$event"
+                # Worker replacement can remove the node between sysfs and setfacl.
+                # Keep scanning for its successor. The evdev readiness check still
+                # fails if the new device cannot be opened.
+                [[ -r "/dev/input/$event" ]] && continue
+                sudo -n setfacl -m "u:$(id -u):r" "/dev/input/$event" || continue
             done
             sleep 0.05
         done

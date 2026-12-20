@@ -29,7 +29,7 @@ std::filesystem::path default_linux_ini_near_exe() {
 }
 
 void help() {
-    std::cout << "Logi Options Open - experimental Linux backend\n"
+    std::cout << "logi-option-open - experimental Linux backend\n"
         "logi-cli disclaimer | accept-disclaimer | check-disclaimer\n"
         "logi-cli --help | --version\n"
         "logi-cli list | status | status-json | hosts | hosts-json | agent-status | desktop-status\n"

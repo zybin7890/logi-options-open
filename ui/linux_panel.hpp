@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets.hpp"
 #include "../flow/flow_lan.hpp"
 #include "../linux/config_sync_linux.hpp"
 #include "../linux/ui_prefs.hpp"
@@ -23,12 +24,24 @@
 #include <QListWidget>
 #include <QMetaObject>
 #include <QMimeData>
+#include <QPainter>
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QSpinBox>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QThread>
+#ifdef LOGI_GUI_TEST
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest/QTest>
+#include <QDir>
+#include <QElapsedTimer>
+#include <sys/file.h>
+#endif
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -48,7 +61,7 @@ inline bool sendHudNotification(const QString& title, const QString& body,
                         QDBusConnection::sessionBus());
     if (dbus.isValid()) {
         dbus.asyncCall(QStringLiteral("Notify"),
-                       QStringLiteral("Logi Options Open"),
+                       QStringLiteral("logi-option-open"),
                        static_cast<quint32>(0),
                        QStringLiteral("logi-options-open"),
                        title,
@@ -64,7 +77,7 @@ inline bool sendHudNotification(const QString& title, const QString& body,
     }
     if (QGuiApplication::platformName() != QStringLiteral("offscreen")) {
         if (QProcess::startDetached(QStringLiteral("notify-send"),
-                                    {QStringLiteral("-a"), QStringLiteral("Logi Options Open"),
+                                    {QStringLiteral("-a"), QStringLiteral("logi-option-open"),
                                      QStringLiteral("-t"), QStringLiteral("3000"),
                                      title, body})) {
             return true;
@@ -72,6 +85,89 @@ inline bool sendHudNotification(const QString& title, const QString& body,
     }
     return false;
 }
+
+class UndersideRender final : public QWidget {
+    QPixmap image_;
+    int activeSlot_{1};
+public:
+    explicit UndersideRender(QWidget* parent=nullptr):QWidget(parent),image_(loo_ui::assetPixmap(QStringLiteral("back.png"))) {
+        setFixedSize(268,396);
+    }
+    void setActiveSlot(int slot) {
+        if(activeSlot_==slot)return;
+        activeSlot_=slot;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if(image_.isNull())return;
+        const QRectF dst(8,8,width()-16,height()-16);
+        p.save();
+        p.translate(dst.center()+QPointF(12,16));
+        p.scale(dst.width()*.52,dst.height()*.47);
+        QRadialGradient shadow(0,0,1);
+        shadow.setColorAt(0,QColor(0,0,0,165));
+        shadow.setColorAt(.65,QColor(0,0,0,85));
+        shadow.setColorAt(1,QColor(0,0,0,0));
+        p.setBrush(shadow);p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(),1.,1.);
+        p.restore();
+        p.drawPixmap(dst,image_,QRectF(image_.rect()));
+        const QPointF btn(dst.left()+dst.width()*.425, dst.top()+dst.height()*.748);
+        p.setPen(QPen(QColor("#00ead0"),2.0));
+        p.setBrush(QColor(0,234,208,65));
+        p.drawEllipse(btn,10,10);
+        if(activeSlot_>=1 && activeSlot_<=3) {
+            constexpr double xs[3]{.382,.425,.468};
+            const QPointF led(dst.left()+dst.width()*xs[activeSlot_-1], dst.top()+dst.height()*.695);
+            p.setPen(QPen(QColor("#fbfbfb"),1.4));
+            p.setBrush(QColor(0,234,208,90));
+            p.drawEllipse(led,6,6);
+        }
+    }
+};
+
+class FlowStage final : public QWidget {
+    QString localName_, peerName_, edge_{QStringLiteral("right")};
+    bool peerOnline_{false};
+public:
+    explicit FlowStage(QWidget* parent=nullptr):QWidget(parent) {
+        setMinimumHeight(148);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+    }
+    void setState(const QString& local, const QString& peer, const QString& edge, bool online) {
+        localName_=local;peerName_=peer;edge_=edge;peerOnline_=online;update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        const bool vertical=(edge_==QStringLiteral("top") || edge_==QStringLiteral("bottom"));
+        const int cw=vertical?190:196, ch=vertical?60:112, gap=18;
+        const int totalW=vertical?cw:(cw*2+gap), totalH=vertical?(ch*2+gap):ch;
+        const int ox=(width()-totalW)/2, oy=(height()-totalH)/2;
+        QRect localRect(ox,oy,cw,ch), peerRect(ox,oy,cw,ch);
+        if(edge_==QStringLiteral("right")) peerRect.translate(cw+gap,0);
+        else if(edge_==QStringLiteral("left")) localRect.translate(cw+gap,0);
+        else if(edge_==QStringLiteral("bottom")) peerRect.translate(0,ch+gap);
+        else localRect.translate(0,ch+gap);
+        auto drawBox=[&](const QRect& r,const QString& title,const QString& sub,bool primary,bool online){
+            p.setBrush(primary?QColor("#102926"):online?QColor("#171717"):QColor("#121212"));
+            p.setPen(QPen(primary?QColor("#00ead0"):online?QColor("#595b5b"):QColor("#3c3c3c"),
+                          primary?2.0:1.2,primary||online?Qt::SolidLine:Qt::DashLine));
+            p.drawRoundedRect(r,8,8);
+            QFont f=p.font();f.setPixelSize(14);f.setWeight(QFont::Bold);p.setFont(f);
+            p.setPen(primary||online?QColor("#fbfbfb"):QColor("#8c8c8c"));
+            p.drawText(r.adjusted(10,0,-10,-(vertical?16:22)),Qt::AlignCenter,p.fontMetrics().elidedText(title,Qt::ElideRight,r.width()-20));
+            f.setPixelSize(11);f.setWeight(QFont::Normal);p.setFont(f);
+            p.setPen(primary?QColor("#00ead0"):online?QColor("#79e053"):QColor("#777777"));
+            p.drawText(r.adjusted(10,vertical?20:26,-10,0),Qt::AlignCenter,sub);
+        };
+        drawBox(localRect,localName_.isEmpty()?QStringLiteral("本机"):localName_,QStringLiteral("本机 · 在线"),true,true);
+        drawBox(peerRect,peerName_.isEmpty()?QStringLiteral("未配对电脑"):peerName_,
+                peerOnline_?QStringLiteral("已发现 · %1").arg(edge_):QStringLiteral("等待发现对端"),false,peerOnline_);
+    }
+};
 
 class PairingPage final : public QWidget {
 public:
@@ -82,33 +178,69 @@ public:
     explicit PairingPage(CliRunner runner, HostSwitchHandler onHostSwitch, QWidget* parent = nullptr)
         : QWidget(parent), runner_(std::move(runner)), onHostSwitch_(std::move(onHostSwitch)) {
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(48, 32, 48, 32);
+        layout->setContentsMargins(36, 20, 36, 16);
         layout->setSpacing(14);
 
-        auto* heading = new QLabel(QStringLiteral("Easy-Switch · Bolt 与蓝牙配对"), this);
-        heading->setStyleSheet(QStringLiteral("font-size:24px;font-weight:600;"));
-        layout->addWidget(heading);
+        auto* hero = new QHBoxLayout;
+        hero->setSpacing(0);
+        hero->addStretch();
+        underside_ = new UndersideRender(this);
+        hero->addWidget(underside_, 0, Qt::AlignVCenter);
 
-        auto* guidance = new QLabel(
-            QStringLiteral("Bolt / Easy-Switch 配对指引：按鼠标底部 Easy-Switch 按钮选择通道 1~3，"
-                           "长按 3 秒至 LED 快速闪烁进入配对模式。蓝牙连接请点击「打开蓝牙配对设置」；"
-                           "使用 Logi Bolt 接收器配对新设备时可先停止后台，再开启接收器配对锁或使用 Solaar。"),
-            this);
+        auto* panel = new QWidget(this);
+        panel->setFixedWidth(360);
+        panel->setObjectName(QStringLiteral("easyPanel"));
+        panel->setStyleSheet(QStringLiteral("QWidget#easyPanel{background:#000000;border:1px solid #222222;border-radius:6px;}"));
+        auto* column = new QVBoxLayout(panel);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+
+        auto* head = new QWidget(panel);
+        head->setObjectName(QStringLiteral("easyHead"));
+        head->setStyleSheet(QStringLiteral("QWidget#easyHead{background:#151515;border-top-left-radius:6px;border-top-right-radius:6px;}"));
+        auto* headLayout = new QVBoxLayout(head);
+        headLayout->setContentsMargins(24, 18, 24, 16);
+        headLayout->setSpacing(4);
+        auto* heading = new QLabel(QStringLiteral("Easy-Switch"), head);
+        heading->setStyleSheet(QStringLiteral("color:#fbfbfb;font-size:21px;font-weight:700;background:transparent;"));
+        auto* guidance = new QLabel(QStringLiteral("按下鼠标底部 Easy-Switch 按钮，或点击通道切换主机；长按 3 秒进入配对。"), head);
         guidance->setWordWrap(true);
-        layout->addWidget(guidance);
+        guidance->setStyleSheet(QStringLiteral("color:#c6c6c6;font-size:12px;background:transparent;"));
+        headLayout->addWidget(heading);
+        headLayout->addWidget(guidance);
+        column->addWidget(head);
 
-        auto* hostGroup = new QGroupBox(QStringLiteral("鼠标 Easy-Switch 主机槽位"), this);
-        auto* hostLayout = new QHBoxLayout(hostGroup);
         for (unsigned slot = 1; slot <= 3; ++slot) {
-            auto* btn = new QPushButton(QStringLiteral("主机 %1").arg(slot), hostGroup);
+            auto* row = new QWidget(panel);
+            const auto rowName = QStringLiteral("easyRow%1").arg(slot);
+            row->setObjectName(rowName);
+            row->setStyleSheet(slot < 3 ? QStringLiteral("QWidget#%1{background:#000000;border-bottom:1px solid #181818;}").arg(rowName)
+                                        : QStringLiteral("QWidget#%1{background:#000000;border-bottom-left-radius:6px;border-bottom-right-radius:6px;}").arg(rowName));
+            auto* line = new QHBoxLayout(row);
+            line->setContentsMargins(24, 12, 18, 12);
+            line->setSpacing(16);
+            auto* badge = new QLabel(QString::number(slot), row);
+            badge->setFixedSize(36, 36);
+            badge->setAlignment(Qt::AlignCenter);
+            badge->setStyleSheet(slot == 1 ? QStringLiteral("background:#00ead0;color:#000000;border-radius:18px;font-weight:700;border:0;")
+                                           : QStringLiteral("background:transparent;border:1px solid #595b5b;color:#8c8c8c;border-radius:18px;"));
+            auto* btn = new QPushButton(QStringLiteral("主机 %1").arg(slot), row);
             btn->setObjectName(QStringLiteral("hostSlot%1").arg(slot));
+            btn->setCursor(Qt::PointingHandCursor);
+            btn->setStyleSheet(QStringLiteral("QPushButton{text-align:left;background:transparent;border:0;color:#fbfbfb;font-size:14px;font-weight:600;padding:8px 6px;}QPushButton:hover{color:#00ead0;}"));
             connect(btn, &QPushButton::clicked, this, [this, slot] {
                 if (onHostSwitch_) onHostSwitch_(slot);
             });
+            line->addWidget(badge);
+            line->addWidget(btn, 1);
+            row->setMinimumHeight(70);
+            slotBadges_.push_back(badge);
             hostButtons_.push_back(btn);
-            hostLayout->addWidget(btn);
+            column->addWidget(row);
         }
-        layout->addWidget(hostGroup);
+        hero->addWidget(panel, 0, Qt::AlignVCenter);
+        hero->addStretch();
+        layout->addLayout(hero);
 
         auto* actions = new QHBoxLayout;
         auto* refreshBtn = new QPushButton(QStringLiteral("刷新接收器与蓝牙状态"), this);
@@ -125,11 +257,13 @@ public:
 
         summary_ = new QListWidget(this);
         summary_->setObjectName(QStringLiteral("pairingList"));
-        summary_->setMinimumHeight(180);
+        summary_->setStyleSheet(QStringLiteral("QListWidget{background:#0b0b0b;border:1px solid #242424;border-radius:6px;padding:6px;}"));
+        summary_->setMinimumHeight(100);
         layout->addWidget(summary_, 1);
 
         status_ = new QLabel(QStringLiteral("点击“刷新接收器与蓝牙状态”读取 Bolt 槽位与本机蓝牙设备。"), this);
         status_->setObjectName(QStringLiteral("pairingStatus"));
+        status_->setStyleSheet(QStringLiteral("color:#c6c6c6;font-size:12px;"));
         status_->setWordWrap(true);
         layout->addWidget(status_);
 
@@ -176,6 +310,7 @@ public:
             auto* btn = hostButtons_[i];
             btn->setText(QStringLiteral("主机 %1").arg(i + 1));
         }
+        int activeSlot = 1;
         for (const auto& val : hosts) {
             const auto h = val.toObject();
             const int slot = h.value(QStringLiteral("slot")).toInt();
@@ -184,10 +319,16 @@ public:
             const QString state = current ? QStringLiteral("当前")
                 : (pairedVal.isBool() ? (pairedVal.toBool() ? QStringLiteral("已配对") : QStringLiteral("空闲"))
                                       : QStringLiteral("未知"));
-            if (slot >= 1 && slot <= 3)
+            if (slot >= 1 && slot <= 3) {
                 hostButtons_[slot - 1]->setText(QStringLiteral("主机 %1 (%2)").arg(slot).arg(state));
+                slotBadges_[slot - 1]->setStyleSheet(current
+                    ? QStringLiteral("background:#00ead0;color:#000000;border-radius:18px;font-weight:700;border:0;")
+                    : QStringLiteral("background:transparent;border:1px solid #595b5b;color:#8c8c8c;border-radius:18px;"));
+                if (current) activeSlot = slot;
+            }
             summary_->addItem(QStringLiteral("[Easy-Switch 槽位 %1] %2").arg(slot).arg(state));
         }
+        if (underside_) underside_->setActiveSlot(activeSlot);
         const auto receivers = obj.value(QStringLiteral("receivers")).toArray();
         for (const auto& val : receivers) {
             const auto r = val.toObject();
@@ -221,6 +362,8 @@ public:
 private:
     CliRunner runner_;
     HostSwitchHandler onHostSwitch_;
+    UndersideRender* underside_{};
+    QList<QLabel*> slotBadges_;
     QList<QPushButton*> hostButtons_;
     QListWidget* summary_{};
     QLabel* status_{};
@@ -236,21 +379,33 @@ public:
         : QWidget(parent), prefs_(std::move(prefs)),
           onNotify_(std::move(onNotify)), onSavePrefs_(std::move(onSavePrefs)) {
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(48, 28, 48, 28);
+        layout->setContentsMargins(48, 22, 48, 20);
         layout->setSpacing(12);
 
         auto* title = new QLabel(QStringLiteral("Flow · 局域网发现与剪贴板同步"), this);
-        title->setStyleSheet(QStringLiteral("font-size:24px;font-weight:600;"));
+        title->setStyleSheet(QStringLiteral("font-size:22px;font-weight:700;color:#fbfbfb;"));
         layout->addWidget(title);
 
         auto* info = new QLabel(
             QStringLiteral("使用与 Windows 原生版兼容的 Flow 协议（UDP 59836 局域网发现 + TCP HMAC-SHA256 校验帧）。"
                            "两端配置相同 PIN 后即可自动发现、Ping 连通性并同步 UTF-8 剪贴板。"),
             this);
+        info->setStyleSheet(QStringLiteral("color:#c6c6c6;font-size:13px;"));
         info->setWordWrap(true);
         layout->addWidget(info);
 
-        auto* form = new QFormLayout;
+        stage_ = new FlowStage(this);
+        stage_->setState(QString::fromStdString(loo_flow::local_computer_name_utf8()),
+                         QString::fromStdString(prefs_.flow_peer_host),
+                         QString::fromStdString(prefs_.flow_peer_edge),
+                         !prefs_.flow_peer_host.empty());
+        layout->addWidget(stage_);
+
+        auto* card = new QWidget(this);
+        card->setObjectName(QStringLiteral("flowConfigCard"));
+        card->setStyleSheet(QStringLiteral("QWidget#flowConfigCard{background:#000000;border:1px solid #262626;border-radius:8px;}"));
+        auto* form = new QFormLayout(card);
+        form->setContentsMargins(20, 16, 20, 16);
         form->setVerticalSpacing(10);
 
         pinEdit_ = new QLineEdit(QString::fromStdString(prefs_.flow_pin), this);
@@ -301,7 +456,7 @@ public:
         shareClipCheck_->setObjectName(QStringLiteral("flowShareClipboard"));
         shareClipCheck_->setChecked(prefs_.flow_share_clipboard);
         form->addRow(shareClipCheck_);
-        layout->addLayout(form);
+        layout->addWidget(card);
 
         auto* controls = new QHBoxLayout;
         toggleBtn_ = new QPushButton(QStringLiteral("开启 Flow 服务"), this);
@@ -375,6 +530,14 @@ public:
                 peerHost_->setText(parts[0]);
                 peerPort_->setValue(parts[1].toInt());
             }
+        });
+        connect(peerEdge_, &QComboBox::currentTextChanged, this, [this](const QString& edge) {
+            if (stage_) stage_->setState(QString::fromStdString(loo_flow::local_computer_name_utf8()),
+                                         peerHost_->text().trimmed(), edge, !controller_.discovered_peers().empty() || !peerHost_->text().trimmed().isEmpty());
+        });
+        connect(peerHost_, &QLineEdit::textChanged, this, [this](const QString& host) {
+            if (stage_) stage_->setState(QString::fromStdString(loo_flow::local_computer_name_utf8()),
+                                         host.trimmed(), peerEdge_->currentText(), !controller_.discovered_peers().empty() || !host.trimmed().isEmpty());
         });
         connect(shareClipCheck_, &QCheckBox::toggled, this, [this] { saveCurrentPrefs(); });
         connect(QApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
@@ -537,6 +700,7 @@ private:
     QComboBox* peerEdge_{};
     QCheckBox* shareClipCheck_{};
     QPushButton *toggleBtn_{}, *discoverBtn_{}, *pingBtn_{}, *syncClipBtn_{};
+    FlowStage* stage_{};
     QListWidget* peersList_{};
     QLabel* status_{};
     QTimer discoveryTimer_;
@@ -545,7 +709,7 @@ private:
 
 class CloudSyncGroup final : public QGroupBox {
 public:
-    using SnapshotFn = std::function<std::vector<unsigned char>()>;
+    using SnapshotFn = std::function<QJsonObject()>;
     using BusyFn = std::function<bool()>;
     using DownloadFn = std::function<void(
         const loo_linux::config_sync::Options& options,
@@ -559,7 +723,7 @@ public:
                             BusyFn busyFn,
                             DownloadFn onDownload,
                             QWidget* parent = nullptr)
-        : QGroupBox(QStringLiteral("云端配置同步 (settings.logi)"), parent),
+        : QGroupBox(QStringLiteral("设置同步 · settings.logi"), parent),
           mappingPath_(std::move(mappingPath)),
           runtime_(runtime),
           snapshotFn_(std::move(snapshotFn)),
@@ -574,9 +738,10 @@ public:
 
         providerCombo_ = new QComboBox(this);
         providerCombo_->setObjectName(QStringLiteral("cloudProvider"));
-        providerCombo_->addItem(QStringLiteral("OneDrive / 本地同步目录"), QStringLiteral("onedrive"));
-        providerCombo_->addItem(QStringLiteral("WebDAV (HTTPS)"), QStringLiteral("webdav"));
-        providerCombo_->addItem(QStringLiteral("Google Drive (OAuth)"), QStringLiteral("google_drive"));
+        providerCombo_->addItem(QStringLiteral("OneDrive · 已同步目录"));
+        providerCombo_->addItem(QStringLiteral("Google Drive · 已同步目录"));
+        providerCombo_->addItem(QStringLiteral("本地或挂载目录"));
+        providerCombo_->setCurrentIndex(2);
         form->addRow(QStringLiteral("同步服务"), providerCombo_);
 
         folderWidget_ = new QWidget(this);
@@ -584,58 +749,16 @@ public:
         folderRow->setContentsMargins(0, 0, 0, 0);
         folderEdit_ = new QLineEdit(folderWidget_);
         folderEdit_->setObjectName(QStringLiteral("cloudFolder"));
-        folderEdit_->setPlaceholderText(QStringLiteral("自动检测 OneDrive / Google Drive 本地目录，或手动选择"));
+        folderEdit_->setPlaceholderText(QStringLiteral("选择已同步或挂载的目录"));
         auto* browseBtn = new QPushButton(QStringLiteral("浏览"), folderWidget_);
         browseBtn->setObjectName(QStringLiteral("cloudBrowseFolder"));
         folderRow->addWidget(folderEdit_, 1);
         folderRow->addWidget(browseBtn);
         form->addRow(QStringLiteral("同步目录"), folderWidget_);
 
-        webdavWidget_ = new QWidget(this);
-        auto* davLayout = new QVBoxLayout(webdavWidget_);
-        davLayout->setContentsMargins(0, 0, 0, 0);
-        davLayout->setSpacing(6);
-        urlEdit_ = new QLineEdit(webdavWidget_);
-        urlEdit_->setObjectName(QStringLiteral("cloudUrl"));
-        urlEdit_->setPlaceholderText(QStringLiteral("https://server.example/dav/settings.logi"));
-        auto* credRow = new QHBoxLayout;
-        userEdit_ = new QLineEdit(webdavWidget_);
-        userEdit_->setObjectName(QStringLiteral("cloudUser"));
-        userEdit_->setPlaceholderText(QStringLiteral("用户名"));
-        passwordEdit_ = new QLineEdit(webdavWidget_);
-        passwordEdit_->setObjectName(QStringLiteral("cloudPassword"));
-        passwordEdit_->setPlaceholderText(QStringLiteral("密码或应用专用密码"));
-        passwordEdit_->setEchoMode(QLineEdit::Password);
-        credRow->addWidget(userEdit_, 1);
-        credRow->addWidget(passwordEdit_, 1);
-        davLayout->addWidget(urlEdit_);
-        davLayout->addLayout(credRow);
-        form->addRow(QStringLiteral("WebDAV 地址"), webdavWidget_);
-
-        driveWidget_ = new QWidget(this);
-        auto* driveLayout = new QVBoxLayout(driveWidget_);
-        driveLayout->setContentsMargins(0, 0, 0, 0);
-        driveLayout->setSpacing(6);
-        clientIdEdit_ = new QLineEdit(driveWidget_);
-        clientIdEdit_->setObjectName(QStringLiteral("cloudClientId"));
-        clientIdEdit_->setPlaceholderText(QStringLiteral("Google Desktop OAuth Client ID"));
-        clientSecretEdit_ = new QLineEdit(driveWidget_);
-        clientSecretEdit_->setObjectName(QStringLiteral("cloudClientSecret"));
-        clientSecretEdit_->setPlaceholderText(QStringLiteral("Client Secret"));
-        clientSecretEdit_->setEchoMode(QLineEdit::Password);
-        auto* driveBtns = new QHBoxLayout;
-        driveAuthBtn_ = new QPushButton(QStringLiteral("连接 Google Drive"), driveWidget_);
-        driveAuthBtn_->setObjectName(QStringLiteral("cloudDriveAuth"));
-        driveDisconnectBtn_ = new QPushButton(QStringLiteral("断开连接"), driveWidget_);
-        driveDisconnectBtn_->setObjectName(QStringLiteral("cloudDriveDisconnect"));
-        driveBtns->addWidget(driveAuthBtn_);
-        driveBtns->addWidget(driveDisconnectBtn_);
-        driveBtns->addStretch();
-        driveLayout->addWidget(clientIdEdit_);
-        driveLayout->addWidget(clientSecretEdit_);
-        driveLayout->addLayout(driveBtns);
-        form->addRow(QStringLiteral("Google Drive"), driveWidget_);
-
+        auto* note = new QLabel(QStringLiteral("仅同步设备参数和通用按键。应用配置、宏、路径和账户信息保留在本机。"),this);
+        note->setWordWrap(true);
+        form->addRow(note);
         autoCheck_ = new QCheckBox(QStringLiteral("每分钟自动同步"), this);
         autoCheck_->setObjectName(QStringLiteral("cloudAutoSync"));
         form->addRow(autoCheck_);
@@ -644,11 +767,11 @@ public:
         auto* actions = new QHBoxLayout;
         syncBtn_ = new QPushButton(QStringLiteral("立即同步"), this);
         syncBtn_->setObjectName(QStringLiteral("cloudSyncNow"));
-        saveBtn_ = new QPushButton(QStringLiteral("保存连接设置"), this);
+        saveBtn_ = new QPushButton(QStringLiteral("保存目录"), this);
         saveBtn_->setObjectName(QStringLiteral("cloudSaveOptions"));
         useLocalBtn_ = new QPushButton(QStringLiteral("使用本机版本"), this);
         useLocalBtn_->setObjectName(QStringLiteral("cloudUseLocal"));
-        useRemoteBtn_ = new QPushButton(QStringLiteral("使用云端版本"), this);
+        useRemoteBtn_ = new QPushButton(QStringLiteral("使用同步目录版本"), this);
         useRemoteBtn_->setObjectName(QStringLiteral("cloudUseRemote"));
         useLocalBtn_->setVisible(false);
         useRemoteBtn_->setVisible(false);
@@ -659,7 +782,7 @@ public:
         actions->addStretch();
         root->addLayout(actions);
 
-        status_ = new QLabel(QStringLiteral("云同步未触发"), this);
+        status_ = new QLabel(QStringLiteral("尚未同步"), this);
         status_->setObjectName(QStringLiteral("cloudStatus"));
         status_->setWordWrap(true);
         root->addWidget(status_);
@@ -671,13 +794,15 @@ public:
                 status_->setText(QString::fromUtf8(e.what()));
             }
         }
-        applyOptionsToFields(savedOptions_);
-        updateProviderVisibility();
+        if(savedOptions_.provider!=loo_linux::config_sync::Provider::onedrive ||
+           !savedOptions_.folder.is_absolute())savedOptions_={};
+        folderEdit_->setText(QString::fromStdString(savedOptions_.folder.string()));
+        autoCheck_->setChecked(savedOptions_.automatic);
 
         autoTimer_.setInterval(60000);
         connect(&autoTimer_, &QTimer::timeout, this, [this] {
             if (runtime_ && savedOptions_.automatic && !running_ && !conflict_) {
-                startSync(loo_linux::config_sync::Mode::sync, false, true);
+                startSync(loo_linux::config_sync::Mode::sync, true);
             }
         });
         if (runtime_ && savedOptions_.automatic) autoTimer_.start();
@@ -686,7 +811,16 @@ public:
             conflict_ = false;
             useLocalBtn_->setVisible(false);
             useRemoteBtn_->setVisible(false);
-            updateProviderVisibility();
+            folderEdit_->clear();
+            autoTimer_.stop();
+            QSignalBlocker guard(autoCheck_);
+            autoCheck_->setChecked(false);
+        });
+        connect(folderEdit_, &QLineEdit::textChanged, this, [this] {
+            autoTimer_.stop();
+            useLocalBtn_->hide();useRemoteBtn_->hide();conflict_=false;
+            QSignalBlocker guard(autoCheck_);
+            autoCheck_->setChecked(false);
         });
         connect(browseBtn, &QPushButton::clicked, this, [this] {
             const auto dir = QFileDialog::getExistingDirectory(this, QStringLiteral("选择同步根目录"));
@@ -696,7 +830,7 @@ public:
             if (!runtime_) return;
             try {
                 saveFieldsToDisk();
-                status_->setText(QStringLiteral("连接设置已保存。"));
+                status_->setText(QStringLiteral("同步目录已保存。"));
             } catch (const std::exception& e) {
                 status_->setText(QString::fromUtf8(e.what()));
             }
@@ -713,7 +847,7 @@ public:
             if (!runtime_) return;
             try {
                 saveFieldsToDisk();
-                startSync(loo_linux::config_sync::Mode::sync, false, false);
+                startSync(loo_linux::config_sync::Mode::sync, false);
             } catch (const std::exception& e) {
                 status_->setText(QString::fromUtf8(e.what()));
             }
@@ -722,7 +856,7 @@ public:
             if (!runtime_) return;
             try {
                 saveFieldsToDisk();
-                startSync(loo_linux::config_sync::Mode::prefer_local, false, false);
+                startSync(loo_linux::config_sync::Mode::prefer_local, false);
             } catch (const std::exception& e) {
                 status_->setText(QString::fromUtf8(e.what()));
             }
@@ -731,28 +865,7 @@ public:
             if (!runtime_) return;
             try {
                 saveFieldsToDisk();
-                startSync(loo_linux::config_sync::Mode::prefer_remote, false, false);
-            } catch (const std::exception& e) {
-                status_->setText(QString::fromUtf8(e.what()));
-            }
-        });
-        connect(driveAuthBtn_, &QPushButton::clicked, this, [this] {
-            if (!runtime_) return;
-            try {
-                saveFieldsToDisk();
-                startSync(loo_linux::config_sync::Mode::sync, true, false);
-            } catch (const std::exception& e) {
-                status_->setText(QString::fromUtf8(e.what()));
-            }
-        });
-        connect(driveDisconnectBtn_, &QPushButton::clicked, this, [this] {
-            if (!runtime_) return;
-            try {
-                const auto cid = clientIdEdit_->text().trimmed().toStdString();
-                if (!cid.empty()) loo_linux::config_sync::drive::disconnect({cid, {}});
-                autoCheck_->setChecked(false);
-                saveFieldsToDisk();
-                status_->setText(QStringLiteral("已断开本机的 Google Drive 授权。"));
+                startSync(loo_linux::config_sync::Mode::prefer_remote, false);
             } catch (const std::exception& e) {
                 status_->setText(QString::fromUtf8(e.what()));
             }
@@ -760,59 +873,15 @@ public:
     }
 
 private:
-    void applyOptionsToFields(const loo_linux::config_sync::Options& opts) {
-        const auto pname = loo_linux::config_sync::provider_name(opts.provider);
-        const int idx = providerCombo_->findData(QString::fromLatin1(pname.data(), static_cast<qsizetype>(pname.size())));
-        if (idx >= 0) providerCombo_->setCurrentIndex(idx);
-        folderEdit_->setText(QString::fromStdString(opts.folder.string()));
-        urlEdit_->setText(QString::fromStdString(opts.url));
-        userEdit_->setText(QString::fromStdString(opts.user));
-        clientIdEdit_->setText(QString::fromStdString(opts.client_id));
-        autoCheck_->setChecked(opts.automatic);
-    }
-
-    void updateProviderVisibility() {
-        const auto prov = providerCombo_->currentData().toString();
-        folderWidget_->setVisible(prov == QStringLiteral("onedrive"));
-        webdavWidget_->setVisible(prov == QStringLiteral("webdav"));
-        driveWidget_->setVisible(prov == QStringLiteral("google_drive"));
-    }
-
-    loo_linux::config_sync::Options collectDraftOptions() const {
-        loo_linux::config_sync::Options opts;
-        opts.provider = loo_linux::config_sync::parse_provider(providerCombo_->currentData().toString().toStdString());
-        opts.folder = folderEdit_->text().trimmed().toStdString();
-        opts.url = urlEdit_->text().trimmed().toStdString();
-        opts.user = userEdit_->text().trimmed().toStdString();
-        opts.client_id = clientIdEdit_->text().trimmed().toStdString();
-        opts.automatic = autoCheck_->isChecked();
-        return opts;
-    }
-
     void saveFieldsToDisk() {
-        auto opts = collectDraftOptions();
-        if (opts.provider == loo_linux::config_sync::Provider::webdav && opts.url.empty()) {
-            throw std::runtime_error("请输入 WebDAV 文件地址。");
+        loo_linux::config_sync::Options opts;
+        opts.folder=folderEdit_->text().trimmed().toStdString();
+        if(!opts.folder.is_absolute()){
+            QSignalBlocker guard(autoCheck_);
+            autoCheck_->setChecked(false);
+            throw std::runtime_error("请先选择已同步目录的绝对路径");
         }
-        if (opts.provider == loo_linux::config_sync::Provider::google_drive && opts.client_id.empty()) {
-            throw std::runtime_error("请输入 Google Desktop OAuth Client ID。");
-        }
-        if (opts.provider == loo_linux::config_sync::Provider::onedrive) {
-            const auto folder = opts.folder.empty() ? loo_linux::config_sync::onedrive_folder() : opts.folder;
-            if (folder.empty() || !std::filesystem::is_directory(folder)) {
-                throw std::runtime_error("请选择存在的 OneDrive 或本地同步目录。");
-            }
-        }
-        if (opts.provider == loo_linux::config_sync::Provider::webdav && !passwordEdit_->text().isEmpty()) {
-            loo_linux::config_sync::write_secret(
-                loo_linux::config_sync::credential_key(opts), passwordEdit_->text().toStdString());
-            passwordEdit_->clear();
-        } else if (opts.provider == loo_linux::config_sync::Provider::google_drive &&
-                   !clientSecretEdit_->text().isEmpty()) {
-            loo_linux::config_sync::write_secret(
-                loo_linux::config_sync::credential_key(opts), clientSecretEdit_->text().toStdString());
-            clientSecretEdit_->clear();
-        }
+        opts.automatic=autoCheck_->isChecked();
         loo_linux::config_sync::save_options(mappingPath_, opts);
         savedOptions_ = std::move(opts);
         if (savedOptions_.automatic) autoTimer_.start();
@@ -821,64 +890,58 @@ private:
 
     void setControlsBusy(bool busy) {
         running_ = busy;
-        for (auto* w : QList<QWidget*>{providerCombo_, folderWidget_, webdavWidget_, driveWidget_,
+        for (auto* w : QList<QWidget*>{providerCombo_, folderWidget_,
                                       autoCheck_, syncBtn_, saveBtn_, useLocalBtn_, useRemoteBtn_}) {
             w->setEnabled(!busy);
         }
     }
 
-    void startSync(loo_linux::config_sync::Mode mode, bool auth, bool automatic) {
+    void startSync(loo_linux::config_sync::Mode mode, bool automatic) {
         if (running_) return;
-        if (!auth && busyFn_ && busyFn_()) {
+        if (busyFn_ && busyFn_()) {
             if (!automatic) status_->setText(QStringLiteral("本地设置正在保存中，请稍后再试。"));
             return;
         }
-        std::vector<unsigned char> local;
-        if (!auth) {
-            local = snapshotFn_ ? snapshotFn_() : loo_linux::config_sync::build_local_snapshot(mappingPath_);
-        }
-        const auto opts = savedOptions_;
-        const auto mapping = mappingPath_;
+        // Capture only implicitly shared values. File reads, encoding and mount
+        // access all happen on the worker, even before the first remote read.
+        const auto settings=snapshotFn_?snapshotFn_():QJsonObject{};
+        const auto opts=savedOptions_;
+        const auto mapping=mappingPath_;
         setControlsBusy(true);
-        status_->setText(auth ? QStringLiteral("等待浏览器完成 Google 授权…") : QStringLiteral("正在同步…"));
-
-        QPointer<CloudSyncGroup> self(this);
-        std::thread([self, opts, mapping, local = std::move(local), mode, auth]() mutable {
+        status_->setText(QStringLiteral("正在同步…"));
+        struct Job {
+            std::vector<unsigned char> before;
             loo_linux::config_sync::SyncResult result;
-            QString err;
+            QString error;
+        };
+        auto job=std::make_shared<Job>();
+        auto* worker=QThread::create([job,settings,opts,mapping,mode]{
             try {
-                if (auth) {
-                    const auto secret = loo_linux::config_sync::read_secret(
-                        loo_linux::config_sync::credential_key(opts));
-                    loo_linux::config_sync::drive::authorize({opts.client_id, secret});
-                } else {
-                    result = loo_linux::config_sync::synchronize(mapping, opts, local, mode);
-                }
-            } catch (const std::exception& e) {
-                err = QString::fromUtf8(e.what());
-            }
-            if (!self) return;
-            QMetaObject::invokeMethod(self, [self, opts, result = std::move(result),
-                                             local = std::move(local), err, auth]() mutable {
-                if (!self) return;
-                self->handleSyncFinished(opts, result, local, err, auth);
-            }, Qt::QueuedConnection);
-        }).detach();
+                const auto json=QJsonDocument(QJsonObject{{"settings",settings}}).toJson(QJsonDocument::Compact).toStdString();
+                job->before=loo_linux::config_sync::build_local_snapshot(mapping,json);
+                job->result=loo_linux::config_sync::synchronize(mapping,opts,job->before,mode);
+                if(job->result.status==loo_linux::config_sync::Status::download &&
+                   job->before!=loo_linux::config_sync::build_local_snapshot(mapping,json))
+                    throw std::runtime_error("同步期间本地设置已更改，请重试。");
+            }catch(const std::exception& e){job->error=QString::fromUtf8(e.what());}
+        });
+        connect(worker,&QThread::finished,worker,&QObject::deleteLater);
+        connect(worker,&QThread::finished,this,[this,job,opts,settings]{
+            if(job->result.status==loo_linux::config_sync::Status::download &&
+               ((busyFn_&&busyFn_()) || (snapshotFn_ && snapshotFn_()!=settings)))
+                job->error=QStringLiteral("本地设置已更改，请重试。");
+            handleSyncFinished(opts,job->result,job->before,job->error);
+        },Qt::QueuedConnection);
+        worker->start();
     }
 
     void handleSyncFinished(const loo_linux::config_sync::Options& opts,
                             const loo_linux::config_sync::SyncResult& result,
                             const std::vector<unsigned char>& local,
-                            const QString& err,
-                            bool auth) {
+                            const QString& err) {
         if (!err.isEmpty()) {
             setControlsBusy(false);
             status_->setText(err);
-            return;
-        }
-        if (auth) {
-            setControlsBusy(false);
-            status_->setText(QStringLiteral("Google Drive 已连接。"));
             return;
         }
         using loo_linux::config_sync::Status;
@@ -888,15 +951,15 @@ private:
         switch (result.status) {
         case Status::unchanged:
             setControlsBusy(false);
-            status_->setText(QStringLiteral("本机与云端配置一致。"));
+            status_->setText(QStringLiteral("本机与同步目录配置一致。"));
             break;
         case Status::uploaded:
             setControlsBusy(false);
-            status_->setText(QStringLiteral("配置已上传至云端。"));
+            status_->setText(QStringLiteral("已写入所选目录。"));
             break;
         case Status::conflict:
             setControlsBusy(false);
-            status_->setText(QStringLiteral("本机与云端版本不同，请选择要保留的版本。"));
+            status_->setText(QStringLiteral("本机与同步目录版本不同，请选择要保留的版本。"));
             break;
         case Status::download:
             if (onDownload_) {
@@ -911,7 +974,7 @@ private:
                 });
             } else {
                 setControlsBusy(false);
-                status_->setText(QStringLiteral("已下载远端配置。"));
+                status_->setText(QStringLiteral("已读取同步目录配置。"));
             }
             break;
         }
@@ -924,14 +987,60 @@ private:
     DownloadFn onDownload_;
     loo_linux::config_sync::Options savedOptions_;
     QComboBox* providerCombo_{};
-    QWidget *folderWidget_{}, *webdavWidget_{}, *driveWidget_{};
-    QLineEdit *folderEdit_{}, *urlEdit_{}, *userEdit_{}, *passwordEdit_{}, *clientIdEdit_{}, *clientSecretEdit_{};
-    QPushButton *driveAuthBtn_{}, *driveDisconnectBtn_{}, *syncBtn_{}, *saveBtn_{}, *useLocalBtn_{}, *useRemoteBtn_{};
+    QWidget *folderWidget_{};
+    QLineEdit *folderEdit_{};
+    QPushButton *syncBtn_{}, *saveBtn_{}, *useLocalBtn_{}, *useRemoteBtn_{};
     QCheckBox* autoCheck_{};
     QLabel* status_{};
     QTimer autoTimer_;
     bool running_{false};
     bool conflict_{false};
 };
+
+#ifdef LOGI_GUI_TEST
+inline bool exerciseFolderSync() {
+    QTemporaryDir tmp;
+    if(!tmp.isValid())return false;
+    const auto mapping=tmp.filePath("mappings.ini");
+    QFile file(mapping);
+    if(!file.open(QIODevice::WriteOnly) || file.write("[global]\n0053=MouseBack\n")<=0)return false;
+    file.close();
+    const auto root=tmp.filePath("mock");
+    const auto target=root+"/Logi Options Open";
+    if(!QDir().mkpath(target))return false;
+    QFile lock(target+"/.logi-sync-lock.tmp");
+    if(!lock.open(QIODevice::ReadWrite) || ::flock(lock.handle(),LOCK_EX|LOCK_NB))return false;
+
+    CloudSyncGroup group(mapping.toStdString(),true,[]{return QJsonObject{};},[]{return false;},{},nullptr);
+    auto* folder=group.findChild<QLineEdit*>("cloudFolder");
+    auto* sync=group.findChild<QPushButton*>("cloudSyncNow");
+    auto* status=group.findChild<QLabel*>("cloudStatus");
+    if(!folder||!sync||!status||group.findChild<QCheckBox*>("cloudAutoSync")->isChecked())return false;
+    folder->setText(root);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    sync->click();
+    const auto clickMs=elapsed.elapsed();
+    int ticks=0;
+    QTimer heartbeat;
+    QObject::connect(&heartbeat,&QTimer::timeout,&group,[&]{++ticks;});
+    heartbeat.start(10);
+    QTest::qWait(200);
+    heartbeat.stop();
+    const bool responsive=clickMs<500 && ticks>0 && !sync->isEnabled();
+    lock.close();
+    auto finished=[&]{
+        elapsed.restart();
+        while(!sync->isEnabled() && elapsed.elapsed()<5000)QTest::qWait(10);
+        return sync->isEnabled();
+    };
+    if(!finished()||!responsive||!QFile::exists(target+"/settings.logi"))return false;
+    folder->setText(tmp.filePath("disconnected"));
+    sync->click();
+    if(!finished()||!status->text().contains("unavailable")||QFile::exists(folder->text()))return false;
+    qInfo()<<"folder sync: locked root click_ms"<<clickMs<<"heartbeat ticks"<<ticks<<"absent mount rejected";
+    return true;
+}
+#endif
 
 } // namespace loo_ui::linux_panel

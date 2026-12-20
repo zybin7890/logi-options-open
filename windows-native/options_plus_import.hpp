@@ -12,6 +12,7 @@ struct Snapshot {
     bool found{};
     std::size_t db_bytes{};
     unsigned profile_count{};
+    unsigned macro_count{};
     std::optional<bool> use_system_theme;
     std::optional<bool> battery_notify;
     std::optional<bool> high_res_dpi;
@@ -32,6 +33,7 @@ inline Snapshot parse_settings_json(std::string_view json) {
     snap.found = core.found;
     snap.db_bytes = core.db_bytes;
     snap.profile_count = core.profile_count;
+    snap.macro_count = core.macro_count;
     snap.use_system_theme = core.use_system_theme;
     snap.battery_notify = core.battery_notify;
     snap.high_res_dpi = core.high_res_dpi;

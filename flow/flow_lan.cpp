@@ -13,6 +13,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,32 @@
 
 namespace loo_flow {
 namespace {
+
+constexpr std::size_t kMaxFrameBytes = 2 * 1024 * 1024;
+constexpr std::size_t kMaxClipboardUtf8Bytes = 900 * 1024;
+constexpr std::size_t kMaxDiscoveredPeers = 64;
+constexpr std::size_t kMaxRecentNonces = 1024;
+
+std::optional<double> parse_unit_double(std::string_view text) {
+    if (text.empty() || text.size() > 32) return std::nullopt;
+    std::string s(text);
+    char* end = nullptr;
+    const double v = std::strtod(s.c_str(), &end);
+    if (!end || end != s.c_str() + s.size() || !std::isfinite(v)) return std::nullopt;
+    return std::clamp(v, 0.0, 1.0);
+}
+
+std::optional<unsigned> parse_bounded_uint(std::string_view text, unsigned min_v, unsigned max_v) {
+    if (text.empty() || text.size() > 10) return std::nullopt;
+    unsigned long long val = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9') return std::nullopt;
+        val = val * 10 + static_cast<unsigned>(c - '0');
+        if (val > max_v) return std::nullopt;
+    }
+    if (val < min_v) return std::nullopt;
+    return static_cast<unsigned>(val);
+}
 
 std::optional<std::string> hex_decode(std::string_view text) {
     if (text.size() % 2 != 0) return std::nullopt;
@@ -98,7 +125,8 @@ int connect_host(std::string_view host, unsigned port, unsigned timeout_ms) {
 bool send_all(int fd, std::string_view data) {
     std::size_t sent = 0;
     while (sent < data.size()) {
-        const ssize_t n = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+        const std::size_t chunk = std::min<std::size_t>(data.size() - sent, 65536);
+        const ssize_t n = ::send(fd, data.data() + sent, chunk, MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR) continue;
             return false;
@@ -109,18 +137,22 @@ bool send_all(int fd, std::string_view data) {
     return true;
 }
 
-std::optional<std::string> recv_line(int fd, std::size_t max_bytes = 2 * 1024 * 1024) {
+std::optional<std::string> recv_line(int fd, std::size_t max_bytes = kMaxFrameBytes) {
     std::string line;
-    char ch{};
+    std::array<char, 4096> buf{};
     while (line.size() < max_bytes) {
-        const ssize_t n = ::recv(fd, &ch, 1, 0);
+        const std::size_t room = std::min(buf.size(), max_bytes - line.size());
+        const ssize_t n = ::recv(fd, buf.data(), room, 0);
         if (n < 0) {
             if (errno == EINTR) continue;
             return std::nullopt;
         }
         if (n == 0) return std::nullopt;
-        if (ch == '\n') return line;
-        if (ch != '\r') line.push_back(ch);
+        for (ssize_t i = 0; i < n; ++i) {
+            const char ch = buf[static_cast<std::size_t>(i)];
+            if (ch == '\n') return line;
+            if (ch != '\r') line.push_back(ch);
+        }
     }
     return std::nullopt;
 }
@@ -337,7 +369,7 @@ bool Controller::accept_nonce(std::string_view nonce) {
     if (recent_nonces_.contains(key)) return false;
     recent_nonces_.insert(key);
     recent_nonce_order_.push_back(std::move(key));
-    while (recent_nonce_order_.size() > 1024) {
+    while (recent_nonce_order_.size() > kMaxRecentNonces) {
         recent_nonces_.erase(recent_nonce_order_.front());
         recent_nonce_order_.pop_front();
     }
@@ -404,21 +436,49 @@ void Controller::handle_client(int client_fd) {
         send_all(client_fd, "OK PONG " + local_id_ + "\n");
     } else if (cmd == "EDGE") {
         std::string peer_id, peer_name_hex, edge_str, slot_str, norm_str, clip_hex;
-        parts >> peer_id >> peer_name_hex >> edge_str >> slot_str >> norm_str >> clip_hex;
+        if (!(parts >> peer_id >> peer_name_hex >> edge_str >> slot_str >> norm_str)) {
+            send_all(client_fd, "ERR FORMAT\n");
+            ::close(client_fd);
+            return;
+        }
+        parts >> clip_hex;
+        const auto slot = parse_bounded_uint(slot_str, 1, 16);
+        const auto norm = parse_unit_double(norm_str);
+        if (peer_id.empty() || peer_id.size() > 128 || !slot || !norm) {
+            send_all(client_fd, "ERR FORMAT\n");
+            ::close(client_fd);
+            return;
+        }
         EdgeEvent ev;
         ev.peer_id = std::move(peer_id);
         ev.peer_name = hex_decode(peer_name_hex).value_or(ev.peer_id);
         ev.incoming_edge = opposite_edge(parse_edge(edge_str));
-        ev.target_slot = static_cast<unsigned>(std::max(1, std::atoi(slot_str.c_str())));
-        ev.normalized_axis = std::clamp(std::atof(norm_str.c_str()), 0.0, 1.0);
-        if (!clip_hex.empty() && clip_hex != "-")
-            ev.clipboard_utf8 = hex_decode(clip_hex).value_or("");
+        ev.target_slot = *slot;
+        ev.normalized_axis = *norm;
+        if (!clip_hex.empty() && clip_hex != "-") {
+            const auto decoded_clip = hex_decode(clip_hex);
+            if (!decoded_clip) {
+                send_all(client_fd, "ERR FORMAT\n");
+                ::close(client_fd);
+                return;
+            }
+            ev.clipboard_utf8 = *decoded_clip;
+        }
         send_all(client_fd, "OK EDGE\n");
         if (callbacks_.on_edge_enter) callbacks_.on_edge_enter(ev);
     } else if (cmd == "CLIP") {
         std::string clip_hex;
         parts >> clip_hex;
-        const auto text = hex_decode(clip_hex).value_or("");
+        std::string text;
+        if (!clip_hex.empty() && clip_hex != "-") {
+            const auto decoded_clip = hex_decode(clip_hex);
+            if (!decoded_clip) {
+                send_all(client_fd, "ERR FORMAT\n");
+                ::close(client_fd);
+                return;
+            }
+            text = *decoded_clip;
+        }
         send_all(client_fd, "OK CLIP\n");
         if (callbacks_.on_clipboard) callbacks_.on_clipboard(text);
     } else {
@@ -453,22 +513,28 @@ void Controller::discovery_loop() {
             std::string tag, id, name_hex, port_str, w_str, h_str;
             if (!(ss >> tag >> id >> name_hex >> port_str >> w_str >> h_str) || tag != "LOGIFLOW1")
                 continue;
-            if (id == local_id_) continue;
+            if (id.empty() || id.size() > 128 || id == local_id_) continue;
+            const auto peer_port = parse_bounded_uint(port_str, 1, 65535);
+            if (!peer_port) continue;
             char ip_buf[INET_ADDRSTRLEN]{};
             inet_ntop(AF_INET, &from.sin_addr, ip_buf, sizeof(ip_buf));
             DiscoveredPeer peer;
             peer.id = std::move(id);
             peer.name = hex_decode(name_hex).value_or(peer.id);
             peer.host = ip_buf;
-            peer.port = static_cast<unsigned>(std::atoi(port_str.c_str()));
-            peer.screen_width = static_cast<unsigned>(std::max(640, std::atoi(w_str.c_str())));
-            peer.screen_height = static_cast<unsigned>(std::max(480, std::atoi(h_str.c_str())));
+            peer.port = *peer_port;
+            peer.screen_width = parse_bounded_uint(w_str, 640, 16384).value_or(1920);
+            peer.screen_height = parse_bounded_uint(h_str, 480, 16384).value_or(1080);
             peer.last_seen_ms = monotonic_ms();
             {
                 std::lock_guard lock(mutex_);
                 auto it = std::ranges::find(peers_, peer.id, &DiscoveredPeer::id);
                 if (it != peers_.end()) *it = peer;
-                else peers_.push_back(peer);
+                else if (peers_.size() < kMaxDiscoveredPeers) peers_.push_back(peer);
+                else {
+                    auto oldest = std::ranges::min_element(peers_, {}, &DiscoveredPeer::last_seen_ms);
+                    *oldest = peer;
+                }
             }
             if (callbacks_.on_discovered) callbacks_.on_discovered(peer);
         }
@@ -516,6 +582,7 @@ bool Controller::send_packet(std::string_view host, unsigned port, std::string_v
 bool Controller::send_edge_switch(const PeerConfig& peer, double normalized_axis,
                                   std::string_view clipboard_utf8, std::string_view pin_override,
                                   unsigned timeout_ms) {
+    if (clipboard_utf8.size() > kMaxClipboardUtf8Bytes) return false;
     const std::string clip_hex = clipboard_utf8.empty() ? "-" : crypto::hex_encode_upper(clipboard_utf8);
     char norm_buf[32]{};
     std::snprintf(norm_buf, sizeof(norm_buf), "%.4f", std::clamp(normalized_axis, 0.0, 1.0));
@@ -529,7 +596,8 @@ bool Controller::send_edge_switch(const PeerConfig& peer, double normalized_axis
 
 bool Controller::send_clipboard(const PeerConfig& peer, std::string_view clipboard_utf8,
                                 std::string_view pin_override, unsigned timeout_ms) {
-    const std::string clip_hex = crypto::hex_encode_upper(clipboard_utf8);
+    if (clipboard_utf8.size() > kMaxClipboardUtf8Bytes) return false;
+    const std::string clip_hex = clipboard_utf8.empty() ? "-" : crypto::hex_encode_upper(clipboard_utf8);
     return send_packet(peer.host, peer.port, "CLIP " + clip_hex, pin_override, timeout_ms);
 }
 

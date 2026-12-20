@@ -4,12 +4,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace flow {
@@ -75,6 +77,7 @@ public:
 
     bool running() const { return running_.load(); }
     unsigned bound_port() const { return bound_port_.load(); }
+    unsigned bound_udp_port() const { return bound_udp_port_.load(); }
     std::vector<DiscoveredPeer> discovered_peers() const;
 
     bool send_edge_switch(const ui_settings::FlowPeerConfig& peer,
@@ -92,12 +95,14 @@ public:
                    std::string_view pin_override = {},
                    DWORD timeout_ms = 800);
 
-    void broadcast_presence(unsigned udp_port = 59836);
+    void broadcast_presence(unsigned udp_port = 59836,
+                            std::string_view target_address = "255.255.255.255");
 
 private:
     void server_loop();
     void discovery_loop(unsigned udp_port);
     void handle_client(std::uintptr_t client_socket);
+    bool accept_nonce(std::string_view nonce);
     bool send_packet(std::wstring_view host, unsigned port,
                      std::string_view message_body,
                      std::string_view pin_override,
@@ -105,6 +110,7 @@ private:
 
     std::atomic<bool> running_{false};
     std::atomic<unsigned> bound_port_{0};
+    std::atomic<unsigned> bound_udp_port_{0};
     std::uintptr_t listen_socket_{~std::uintptr_t(0)};
     std::uintptr_t udp_socket_{~std::uintptr_t(0)};
     std::string pin_;
@@ -117,6 +123,9 @@ private:
     std::thread discovery_thread_;
     mutable std::mutex mutex_;
     std::vector<DiscoveredPeer> peers_;
+    std::mutex nonce_mutex_;
+    std::deque<std::string> recent_nonce_order_;
+    std::unordered_set<std::string> recent_nonces_;
 };
 
 // Reads/writes CF_UNICODETEXT clipboard safely with short retry.

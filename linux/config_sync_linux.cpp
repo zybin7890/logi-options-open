@@ -145,10 +145,8 @@ std::string endpoint_id(const Options& options) {
         break;
     case Provider::onedrive: {
         const auto folder = options.folder.empty() ? onedrive_folder() : options.folder;
-        std::error_code ec;
-        auto canon = fs::weakly_canonical(fs::absolute(folder, ec), ec);
-        if (ec) canon = fs::absolute(folder, ec);
-        identity += field_checked(canon.string());
+        // Baseline acknowledgement can run on the UI thread. Never stat a remote mount here.
+        identity += field_checked(fs::absolute(folder).lexically_normal().string());
         break;
     }
     }
@@ -261,6 +259,71 @@ struct State {
     }
 };
 
+// Only global, device-independent single actions travel between machines.
+// Profile names, comments, macros, local launch targets and ring data stay local.
+struct MappingParts {
+    std::map<std::string,std::string> shared;
+    std::set<std::string> private_keys;
+    std::string retained;
+};
+MappingParts split_mapping(std::string_view source) {
+    MappingParts out;
+    bool global=false;
+    bool pending_global=false;
+    while(!source.empty()){
+        const auto end=source.find('\n');
+        const auto raw=source.substr(0,end);
+        source=end==source.npos?std::string_view{}:source.substr(end+1);
+        const auto line=trim(raw);
+        if(line.starts_with("[") && line.ends_with("]")){
+            global=normalized(trim(line.substr(1,line.size()-2)))=="global";
+            pending_global=global;
+            if(global)continue;
+        }
+        if(global && !line.empty() && line.front()!='#' && line.front()!=';' && line.front()!='['){
+            const auto pos=line.find('=');
+            if(pos!=line.npos){
+                const auto name=normalized(trim(line.substr(0,pos)));
+                const auto value=trim(line.substr(pos+1));
+                static const std::set<std::string> allowed{"0052","0053","0056","00c3","00c4","00c3.left",
+                    "00c3.right","00c3.up","00c3.down","thumb.left","thumb.right","thumb.speed"};
+                if(allowed.contains(name) && value!="Ring" && !value.empty() && value.size()<=80 &&
+                   value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+_-")==value.npos){
+                    // parse() has already checked the key names and speed bounds.
+                    out.shared[name]=std::string(value);
+                    continue;
+                }
+                out.private_keys.insert(name);
+            }
+        }
+        if(pending_global && !line.empty() && !line.starts_with("#") && !line.starts_with(";")){
+            out.retained+="[global]\n";
+            pending_global=false;
+        }
+        out.retained+=raw;
+        out.retained+='\n';
+    }
+    return out;
+}
+std::string shared_text(const MappingParts& parts,const std::set<std::string>& blocked={}) {
+    std::string lines="[global]\n";
+    for(const auto& [name,value]:parts.shared){
+        if(blocked.contains(name))continue;
+        if(name.starts_with("00c3.") && !parts.shared.contains("00c3"))continue;
+        lines+=name+'='+value+'\n';
+    }
+    return lines;
+}
+std::vector<unsigned char> portable(std::span<const unsigned char> bytes){
+    const std::string_view raw(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+    auto backup=loo_backup::decode(raw);
+    static_cast<void>(parse(backup.mappings));
+    backup.mappings=shared_text(split_mapping(backup.mappings));
+    static_cast<void>(parse(backup.mappings));
+    const auto output=raw.starts_with(loo_backup::marker)?loo_backup::encode(backup):backup.mappings;
+    return {output.begin(),output.end()};
+}
+
 void validate_package(std::span<const unsigned char> data) {
     if (data.empty() || data.size() > max_bytes) {
         throw std::runtime_error("Invalid configuration sync package size");
@@ -279,6 +342,7 @@ SyncResult reconcile(State& state,
         if (mode == Mode::sync) return {Status::conflict, {}, {}, {}};
         if (mode == Mode::prefer_remote) {
             validate_package(remote.bytes);
+            if(portable(remote.bytes)!=remote.bytes)throw std::runtime_error("Cannot forward private settings");
             write(remote, std::span<const unsigned char>{remote.bytes});
             return {Status::download, std::move(remote.bytes), state.prior, state.id};
         }
@@ -1298,7 +1362,7 @@ struct LoopbackListener {
                 : std::nullopt;
             std::string message = reply ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 400 Bad Request\r\n";
             message += "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
-            message += reply ? "Return to Logi Options Open to finish." : "Invalid authorization callback.";
+            message += reply ? "Return to logi-option-open to finish." : "Invalid authorization callback.";
             static_cast<void>(::send(peer.value, message.data(), message.size(), MSG_NOSIGNAL));
             if (reply) {
                 require(!reply->denied, "Google authorization was declined.");
@@ -1464,6 +1528,8 @@ SyncResult synchronize(const fs::path& mapping,
                        std::span<const unsigned char> local,
                        Mode mode) {
     validate_package(local);
+    const auto safe=portable(local);
+    local=safe;
     State state(mapping, options);
     state.load();
     switch (options.provider) {
@@ -1504,7 +1570,7 @@ void acknowledge_download(const fs::path& mapping,
     }
     validate_package(result.package);
     validate_package(actual_local);
-    const auto local = digest_lower(actual_local);
+    const auto local = digest_lower(portable(actual_local));
     const auto remote = digest_lower(result.package);
     if (state.prior != result.prior_baseline &&
         (state.local_digest != local || state.remote_digest != remote)) {
@@ -1578,8 +1644,11 @@ void apply_downloaded_mappings(const std::filesystem::path& mapping,
                                std::span<const unsigned char> package_bytes,
                                std::span<const unsigned char> local_before_bytes,
                                bool keep_settings_in_ini) {
-    const auto decoded = loo_backup::decode(
-        std::string_view(reinterpret_cast<const char*>(package_bytes.data()), package_bytes.size()));
+    const auto clean=portable(package_bytes);
+    auto decoded=loo_backup::decode({reinterpret_cast<const char*>(clean.data()),clean.size()});
+    const auto before=loo_backup::decode({reinterpret_cast<const char*>(local_before_bytes.data()),local_before_bytes.size()});
+    const auto retained=split_mapping(before.mappings);
+    decoded.mappings=shared_text(split_mapping(decoded.mappings),retained.private_keys)+retained.retained;
     static_cast<void>(parse(decoded.mappings));
 
     const std::string to_write = keep_settings_in_ini ? loo_backup::encode(decoded) : decoded.mappings;

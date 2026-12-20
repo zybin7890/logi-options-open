@@ -189,12 +189,60 @@ int run_engine_tests() {
     const auto apply_target = fixture.root / "applied.ini";
     {
         std::ofstream f(apply_target, std::ios::binary);
-        f << "[global]\n0053=MouseBack\n";
+        f.write(reinterpret_cast<const char*>(one.data()),one.size());
     }
     apply_downloaded_mappings(apply_target, two, one, true);
     const auto applied_snapshot = build_local_snapshot(apply_target);
     check(applied_snapshot == two, "apply_downloaded_mappings did not persist package");
     check(fs::exists(fixture.root / "sync-backups"), "Recovery backup directory missing");
+
+    check(!Options{}.automatic, "Folder sync must be opt-in");
+    const auto root=fixture.root/"sync-backups";
+    const auto recovery=fs::directory_iterator(root)->path();
+    const auto rollbackSnapshot=build_local_snapshot(recovery);
+    check(rollbackSnapshot==one,"Pre-download recovery contents changed");
+    apply_downloaded_mappings(apply_target,rollbackSnapshot,applied_snapshot,true);
+    check(build_local_snapshot(apply_target)==one,"Recovery failed to restore DPI and bindings");
+    const auto broken=fixture.root/"BrokenDrive";
+    fs::create_directories(broken/"Logi Options Open");
+    const auto target=broken/"Logi Options Open"/"settings.logi";
+    std::ofstream(target,std::ios::binary)<<"# Logi Options Open backup v1\n# setting.dpi=3100\n";
+    Options corrupted;
+    corrupted.folder=broken;
+    rejected([&]{synchronize(apply_target,corrupted,one,Mode::prefer_remote);});
+    check(build_local_snapshot(apply_target)==one,"Corrupt package replaced local mappings");
+    fs::remove(target);
+    write_onedrive(broken,two,{});
+    check(synchronize(apply_target,corrupted,one,Mode::prefer_remote).status==Status::download,
+          "A valid replacement must work after a corrupt package");
+    std::cout<<"PASS: opt-in default, truncated folder package rejected, valid retry, pre-download rollback.\n";
+
+    // Simulated mounted drive only. No real user file or provider is accessed.
+    Options isolated;
+    isolated.folder=fixture.root/"fake-mount";
+    const auto local=fixture.root/"portable.ini";
+    const std::string mixed="# UI smart.private {name:personal}\n[global]\n0053=A\n0052=TextHex(0041)\n"
+                            "0056=Open(/private/folder)\n00c4=Text(secret)\n[/private/app]\n0053=B\n";
+    std::ofstream(local)<<mixed;
+    const auto before=build_local_snapshot(local);
+    rejected([&]{synchronize(local,isolated,before);});
+    check(!fs::exists(isolated.folder),"Missing mount was silently created");
+    fs::create_directory(isolated.folder);
+    check(synchronize(local,isolated,before).status==Status::uploaded,"Portable upload failed");
+    const auto mounted=read_onedrive(isolated.folder);
+    const std::string safe(mounted.bytes.begin(),mounted.bytes.end());
+    check(loo_backup::decode(safe).mappings=="[global]\n0053=A\n","Private data leaked into portable package");
+    check(synchronize(local,isolated,before).status==Status::unchanged,"Portable baseline changed");
+    write_onedrive(isolated.folder,two,mounted);
+    const auto update=synchronize(local,isolated,before);
+    check(update.status==Status::download,"Expected portable update");
+    apply_downloaded_mappings(local,update.package,before);
+    const auto actual=build_local_snapshot(local);
+    const auto restored=loo_backup::decode(std::string(actual.begin(),actual.end())).mappings;
+    for(const auto* item:{"0053=B","TextHex(0041)","Text(secret)","Open(/private/folder)","[/private/app]","# UI smart.private"})
+        check(restored.find(item)!=std::string::npos,"Lost local-only setting on download");
+    acknowledge_download(local,isolated,update,actual);
+    check(synchronize(local,isolated,actual).status==Status::unchanged,"Merged private data changed baseline");
 
     // Symlink in synced folder is rejected
     const auto sym_root = fixture.root / "SymDrive";
