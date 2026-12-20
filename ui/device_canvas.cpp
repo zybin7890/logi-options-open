@@ -16,12 +16,12 @@ const QColor background("#191919"), surface("#000000"), hoverSurface("#141414"),
     cardBorder("#242424"), mutedInk("#b8b8b8"), accent("#00ead0"), accentBorder("#03baa5");
 struct Point { double x, y; int align, width; const char* caption; };
 constexpr std::array buttonPoints{
-    Point{.71,.15,1,92,"滚轮按钮"}, Point{.81,.34,1,92,"顶部按钮"},
-    Point{.59,.50,1,100,"拇指滚轮"}, Point{.35,.43,-1,92,"前进按钮"},
-    Point{.45,.61,0,92,"后退按钮"}, Point{.08,.58,-1,96,"拇指按钮"}};
+    Point{.68,.18,1,92,"滚轮按钮"}, Point{.79,.37,1,92,"顶部按钮"},
+    Point{.50,.48,1,100,"拇指滚轮"}, Point{.365,.45,-1,92,"前进按钮"},
+    Point{.42,.555,0,92,"后退按钮"}, Point{.075,.595,-1,96,"拇指按钮"}};
 constexpr std::array pointerPoints{
-    Point{.73,.16,1,148,"滚轮"}, Point{.83,.54,1,138,"指针速度"},
-    Point{.55,.51,-1,136,"拇指滚轮"}};
+    Point{.68,.18,1,148,"滚轮"}, Point{.78,.56,1,138,"指针速度"},
+    Point{.50,.48,-1,136,"拇指滚轮"}};
 std::span<const Point> points(DeviceMode mode) {
     return mode==DeviceMode::Buttons?std::span<const Point>(buttonPoints):std::span<const Point>(pointerPoints);
 }
@@ -37,19 +37,19 @@ public:
     QString title,detail;
     bool active{};
     int cardWidth(int minimum) const {
-        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(12);
-        QFont body=font();body.setWeight(QFont::Medium);body.setPixelSize(14);
+        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(11);
+        QFont body=font();body.setWeight(QFont::DemiBold);body.setPixelSize(13);
         int width=minimum;
-        for(const auto& line:title.split('\n'))width=std::max(width,QFontMetrics(heading).horizontalAdvance(line)+30);
-        for(const auto& line:detail.split('\n'))width=std::max(width,QFontMetrics(body).horizontalAdvance(line)+30);
+        for(const auto& line:title.split('\n'))width=std::max(width,QFontMetrics(heading).horizontalAdvance(line)+28);
+        for(const auto& line:detail.split('\n'))width=std::max(width,QFontMetrics(body).horizontalAdvance(line)+28);
         return std::min(width,216);
     }
     int cardHeight(int width) const {
-        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(12);
-        QFont body=font();body.setWeight(QFont::Medium);body.setPixelSize(14);
-        const int titleHeight=std::min(QFontMetrics(heading).boundingRect(QRect(0,0,width-30,1000),Qt::TextWordWrap,title).height(),QFontMetrics(heading).height()*2);
-        const int detailHeight=detail.isEmpty()?0:std::min(QFontMetrics(body).boundingRect(QRect(0,0,width-30,1000),Qt::TextWordWrap,detail).height(),QFontMetrics(body).height()*4)+4;
-        return std::max(58,24+titleHeight+detailHeight);
+        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(11);
+        QFont body=font();body.setWeight(QFont::DemiBold);body.setPixelSize(13);
+        const int titleHeight=std::min(QFontMetrics(heading).boundingRect(QRect(0,0,width-28,1000),Qt::TextWordWrap,title).height(),QFontMetrics(heading).height()*2);
+        const int detailHeight=detail.isEmpty()?0:std::min(QFontMetrics(body).boundingRect(QRect(0,0,width-28,1000),Qt::TextWordWrap,detail).height(),QFontMetrics(body).height()*4)+3;
+        return std::max(54,22+titleHeight+detailHeight);
     }
 protected:
     void paintEvent(QPaintEvent*) override {
@@ -64,16 +64,16 @@ protected:
         const QRectF box=QRectF(rect()).adjusted(1,1,-1,-1);
         p.setBrush(active?accent:hot?hoverSurface:surface);
         p.setPen(QPen(hasFocus()?accent:active?accentBorder:hot?QColor("#595b5b"):cardBorder,hasFocus()?2:1));
-        p.drawRoundedRect(box,4,4);
+        p.drawRoundedRect(box,6,6);
         p.setPen(active?QColor("#002924"):mutedInk);
-        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(12);p.setFont(heading);
+        QFont heading=font();heading.setWeight(QFont::Normal);heading.setPixelSize(11);p.setFont(heading);
         const QFontMetrics headingMetrics(heading);
-        const int titleHeight=std::min(headingMetrics.boundingRect(QRect(0,0,width()-30,1000),Qt::TextWordWrap,title).height(),headingMetrics.height()*2);
-        p.save();p.setClipRect(QRect(15,11,width()-30,titleHeight));
-        p.drawText(QRect(15,11,width()-30,titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,title);p.restore();
-        QFont body=font();body.setWeight(QFont::Medium);body.setPixelSize(14);p.setFont(body);
+        const int titleHeight=std::min(headingMetrics.boundingRect(QRect(0,0,width()-28,1000),Qt::TextWordWrap,title).height(),headingMetrics.height()*2);
+        p.save();p.setClipRect(QRect(14,10,width()-28,titleHeight));
+        p.drawText(QRect(14,10,width()-28,titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,title);p.restore();
+        QFont body=font();body.setWeight(QFont::DemiBold);body.setPixelSize(13);p.setFont(body);
         p.setPen(active?QColor("#001412"):QColor("#fbfbfb"));
-        p.drawText(QRect(15,15+titleHeight,width()-30,height()-26-titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,detail);
+        p.drawText(QRect(14,13+titleHeight,width()-28,height()-22-titleHeight),Qt::AlignLeft|Qt::AlignTop|Qt::TextWordWrap,detail);
     }
 private:
     bool dot_;

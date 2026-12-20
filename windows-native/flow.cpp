@@ -298,8 +298,10 @@ Controller::~Controller() { stop(); }
 
 bool Controller::start(unsigned tcp_port, std::string pin_utf8, std::string local_id,
                        std::string local_name, unsigned screen_w, unsigned screen_h,
-                       Callbacks callbacks, bool enable_udp_discovery, unsigned udp_port) {
+                       Callbacks callbacks, bool enable_udp_discovery, unsigned udp_port,
+                       std::string_view bind_address) {
     stop();
+    if (pin_utf8.empty()) return false;
     ensure_wsa();
     pin_ = std::move(pin_utf8);
     local_id_ = std::move(local_id);
@@ -318,13 +320,15 @@ bool Controller::start(unsigned tcp_port, std::string pin_utf8, std::string loca
         recent_nonces_.clear();
     }
 
+    const std::string bind_str(bind_address);
     SOCKET ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (ls == INVALID_SOCKET) return false;
     BOOL reuse = TRUE;
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (inet_pton(AF_INET, bind_str.c_str(), &addr.sin_addr) != 1)
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons(static_cast<u_short>(tcp_port));
     if (bind(ls, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR ||
         listen(ls, 16) == SOCKET_ERROR) {
@@ -339,33 +343,44 @@ bool Controller::start(unsigned tcp_port, std::string pin_utf8, std::string loca
         bound_port_.store(tcp_port);
 
     listen_socket_ = static_cast<std::uintptr_t>(ls);
-    running_.store(true);
-    accept_thread_ = std::thread(&Controller::server_loop, this);
 
     if (enable_udp_discovery) {
         SOCKET us = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (us != INVALID_SOCKET) {
-            BOOL bcast = TRUE;
-            setsockopt(us, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
-            setsockopt(us, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
-            sockaddr_in uaddr{};
-            uaddr.sin_family = AF_INET;
+        if (us == INVALID_SOCKET) {
+            closesocket(ls);
+            listen_socket_ = ~std::uintptr_t(0);
+            bound_port_.store(0);
+            return false;
+        }
+        BOOL bcast = TRUE;
+        setsockopt(us, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
+        setsockopt(us, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
+        sockaddr_in uaddr{};
+        uaddr.sin_family = AF_INET;
+        if (inet_pton(AF_INET, bind_str.c_str(), &uaddr.sin_addr) != 1)
             uaddr.sin_addr.s_addr = htonl(INADDR_ANY);
-            uaddr.sin_port = htons(static_cast<u_short>(udp_port));
-            if (bind(us, reinterpret_cast<const sockaddr*>(&uaddr), sizeof(uaddr)) == 0) {
-                sockaddr_in uactual{};
-                int ulen = sizeof(uactual);
-                if (getsockname(us, reinterpret_cast<sockaddr*>(&uactual), &ulen) == 0)
-                    bound_udp_port_.store(ntohs(uactual.sin_port));
-                else
-                    bound_udp_port_.store(udp_port);
-                udp_socket_ = static_cast<std::uintptr_t>(us);
-                discovery_thread_ = std::thread(&Controller::discovery_loop, this, udp_port);
-            } else {
-                closesocket(us);
-            }
+        uaddr.sin_port = htons(static_cast<u_short>(udp_port));
+        if (bind(us, reinterpret_cast<const sockaddr*>(&uaddr), sizeof(uaddr)) == 0) {
+            sockaddr_in uactual{};
+            int ulen = sizeof(uactual);
+            if (getsockname(us, reinterpret_cast<sockaddr*>(&uactual), &ulen) == 0)
+                bound_udp_port_.store(ntohs(uactual.sin_port));
+            else
+                bound_udp_port_.store(udp_port);
+            udp_socket_ = static_cast<std::uintptr_t>(us);
+        } else {
+            closesocket(us);
+            closesocket(ls);
+            listen_socket_ = ~std::uintptr_t(0);
+            bound_port_.store(0);
+            return false;
         }
     }
+
+    running_.store(true);
+    accept_thread_ = std::thread(&Controller::server_loop, this);
+    if (udp_socket_ != ~std::uintptr_t(0))
+        discovery_thread_ = std::thread(&Controller::discovery_loop, this, udp_port);
     return true;
 }
 
@@ -546,10 +561,10 @@ void Controller::discovery_loop(unsigned udp_port) {
     }
 }
 
-void Controller::broadcast_presence(unsigned udp_port, std::string_view target_address) {
+bool Controller::broadcast_presence(unsigned udp_port, std::string_view target_address) {
     ensure_wsa();
     SOCKET us = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (us == INVALID_SOCKET) return;
+    if (us == INVALID_SOCKET) return false;
     BOOL bcast = TRUE;
     setsockopt(us, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
     sockaddr_in addr{};
@@ -563,9 +578,10 @@ void Controller::broadcast_presence(unsigned udp_port, std::string_view target_a
     const std::string name_tok = local_name_.empty() ? id_tok : local_name_;
     const std::string payload = "LOGIFLOW1 " + id_tok + " " + hex_encode(name_tok) + " " +
         std::to_string(port) + " " + std::to_string(screen_w_) + " " + std::to_string(screen_h_);
-    sendto(us, payload.data(), static_cast<int>(payload.size()), 0,
-           reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+    const int sent = sendto(us, payload.data(), static_cast<int>(payload.size()), 0,
+                            reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
     closesocket(us);
+    return sent == static_cast<int>(payload.size());
 }
 
 bool Controller::send_packet(std::wstring_view host, unsigned port, std::string_view message_body,

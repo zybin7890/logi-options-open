@@ -72,7 +72,8 @@ public:
     bool start(unsigned tcp_port, std::string pin_utf8, std::string local_id,
                std::string local_name, unsigned screen_w, unsigned screen_h,
                Callbacks callbacks = {}, bool enable_udp_discovery = false,
-               unsigned udp_port = 59836);
+               unsigned udp_port = 59836,
+               std::string_view bind_address = "0.0.0.0");
     void stop();
 
     bool running() const { return running_.load(); }
@@ -95,7 +96,7 @@ public:
                    std::string_view pin_override = {},
                    DWORD timeout_ms = 800);
 
-    void broadcast_presence(unsigned udp_port = 59836,
+    bool broadcast_presence(unsigned udp_port = 59836,
                             std::string_view target_address = "255.255.255.255");
 
 private:

@@ -1,6 +1,7 @@
 #include "flow_lan.hpp"
 #include "sha256.hpp"
 
+#ifndef _WIN32
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -607,3 +608,216 @@ bool Controller::ping_peer(std::string_view host, unsigned port, std::string_vie
 }
 
 } // namespace loo_flow
+#else // _WIN32
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include "../windows-native/flow.hpp"
+
+#include <algorithm>
+#include <vector>
+
+namespace loo_flow {
+namespace {
+
+ui_settings::FlowEdge to_win_edge(Edge edge) {
+    switch (edge) {
+    case Edge::left: return ui_settings::FlowEdge::left;
+    case Edge::right: return ui_settings::FlowEdge::right;
+    case Edge::top: return ui_settings::FlowEdge::top;
+    case Edge::bottom: return ui_settings::FlowEdge::bottom;
+    }
+    return ui_settings::FlowEdge::right;
+}
+
+Edge from_win_edge(ui_settings::FlowEdge edge) {
+    switch (edge) {
+    case ui_settings::FlowEdge::left: return Edge::left;
+    case ui_settings::FlowEdge::right: return Edge::right;
+    case ui_settings::FlowEdge::top: return Edge::top;
+    case ui_settings::FlowEdge::bottom: return Edge::bottom;
+    }
+    return Edge::right;
+}
+
+ui_settings::FlowPeerConfig to_win_peer(const PeerConfig& p) {
+    ui_settings::FlowPeerConfig out;
+    out.id = ui_settings::utf8_to_wide(p.id);
+    out.name = ui_settings::utf8_to_wide(p.name);
+    out.host = ui_settings::utf8_to_wide(p.host);
+    out.port = p.port;
+    out.edge = to_win_edge(p.edge);
+    out.host_slot = p.host_slot;
+    out.screen_width = p.screen_width;
+    out.screen_height = p.screen_height;
+    return out;
+}
+
+DiscoveredPeer from_win_discovered(const flow::DiscoveredPeer& p) {
+    DiscoveredPeer out;
+    out.id = ui_settings::wide_to_utf8(p.id);
+    out.name = ui_settings::wide_to_utf8(p.name);
+    out.host = ui_settings::wide_to_utf8(p.host);
+    out.port = p.port;
+    out.screen_width = p.screen_width;
+    out.screen_height = p.screen_height;
+    out.last_seen_ms = p.last_seen_ms;
+    return out;
+}
+
+flow::Controller* as_win(void* ptr) {
+    return static_cast<flow::Controller*>(ptr);
+}
+
+} // namespace
+
+std::optional<EdgeMatch> evaluate_edge_hit(
+    Point cursor, const Rect& bounds,
+    const std::vector<PeerConfig>& peers,
+    bool hold_ctrl, bool ctrl_down, bool corner_deadzone) {
+    std::vector<ui_settings::FlowPeerConfig> win_peers;
+    win_peers.reserve(peers.size());
+    for (const auto& p : peers) win_peers.push_back(to_win_peer(p));
+    const RECT r{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    const auto hit = flow::evaluate_edge_hit(POINT{cursor.x, cursor.y}, r, win_peers,
+                                             hold_ctrl, ctrl_down, corner_deadzone);
+    if (!hit) return std::nullopt;
+    return EdgeMatch{hit->peer_index, from_win_edge(hit->edge), hit->normalized_axis, hit->target_slot};
+}
+
+Point map_arrival_cursor(const Rect& bounds, Edge incoming_edge,
+                         double normalized_axis, int inset_px) {
+    const RECT r{bounds.left, bounds.top, bounds.right, bounds.bottom};
+    const auto pt = flow::map_arrival_cursor(r, to_win_edge(incoming_edge), normalized_axis, inset_px);
+    return Point{pt.x, pt.y};
+}
+
+std::string hmac_sha256_hex(std::string_view key, std::string_view payload) {
+    return crypto::hmac_sha256_hex(key, payload);
+}
+
+std::string local_computer_name_utf8() {
+    return flow::local_computer_name_utf8();
+}
+
+Controller::~Controller() {
+    stop();
+    delete as_win(win_impl_);
+    win_impl_ = nullptr;
+}
+
+bool Controller::start(unsigned tcp_port, std::string pin_utf8, std::string local_id,
+                       std::string local_name, unsigned screen_w, unsigned screen_h,
+                       Callbacks callbacks, bool enable_udp_discovery,
+                       unsigned udp_port, std::string bind_address) {
+    stop();
+    if (pin_utf8.empty()) return false;
+    if (!win_impl_) win_impl_ = new flow::Controller();
+    auto* impl = as_win(win_impl_);
+
+    pin_ = pin_utf8;
+    local_id_ = local_id;
+    local_name_ = local_name;
+    screen_w_ = screen_w;
+    screen_h_ = screen_h;
+    callbacks_ = std::move(callbacks);
+
+    flow::Controller::Callbacks wcb;
+    if (callbacks_.on_edge_enter) {
+        wcb.on_edge_enter = [this](const flow::EdgeEvent& wev) {
+            EdgeEvent ev;
+            ev.peer_id = ui_settings::wide_to_utf8(wev.peer_id);
+            ev.peer_name = ui_settings::wide_to_utf8(wev.peer_name);
+            ev.incoming_edge = from_win_edge(wev.edge);
+            ev.normalized_axis = wev.normalized_axis;
+            ev.target_slot = wev.target_slot;
+            ev.clipboard_utf8 = ui_settings::wide_to_utf8(wev.clipboard_text);
+            if (callbacks_.on_edge_enter) callbacks_.on_edge_enter(ev);
+        };
+    }
+    if (callbacks_.on_clipboard) {
+        wcb.on_clipboard = [this](const std::wstring& text) {
+            if (callbacks_.on_clipboard)
+                callbacks_.on_clipboard(ui_settings::wide_to_utf8(text));
+        };
+    }
+    if (callbacks_.on_discovered) {
+        wcb.on_discovered = [this](const flow::DiscoveredPeer& p) {
+            if (callbacks_.on_discovered) callbacks_.on_discovered(from_win_discovered(p));
+        };
+    }
+
+    const bool ok = impl->start(tcp_port, std::move(pin_utf8), std::move(local_id),
+                                std::move(local_name), screen_w, screen_h,
+                                std::move(wcb), enable_udp_discovery, udp_port, bind_address);
+    if (!ok) {
+        running_.store(false);
+        bound_port_.store(0);
+        bound_udp_port_.store(0);
+        return false;
+    }
+    bound_port_.store(impl->bound_port());
+    bound_udp_port_.store(impl->bound_udp_port());
+    running_.store(true);
+    return true;
+}
+
+void Controller::stop() {
+    running_.store(false);
+    if (win_impl_) as_win(win_impl_)->stop();
+    bound_port_.store(0);
+    bound_udp_port_.store(0);
+}
+
+std::vector<DiscoveredPeer> Controller::discovered_peers() const {
+    if (!win_impl_) return {};
+    const auto win_peers = as_win(win_impl_)->discovered_peers();
+    std::vector<DiscoveredPeer> out;
+    out.reserve(win_peers.size());
+    for (const auto& p : win_peers) out.push_back(from_win_discovered(p));
+    return out;
+}
+
+bool Controller::send_edge_switch(const PeerConfig& peer, double normalized_axis,
+                                  std::string_view clipboard_utf8, std::string_view pin_override,
+                                  unsigned timeout_ms) {
+    const std::string_view key = pin_override.empty() ? std::string_view(pin_) : pin_override;
+    const auto wpeer = to_win_peer(peer);
+    const auto wclip = ui_settings::utf8_to_wide(clipboard_utf8);
+    if (win_impl_)
+        return as_win(win_impl_)->send_edge_switch(wpeer, normalized_axis, wclip, key, timeout_ms);
+    flow::Controller tmp;
+    return tmp.send_edge_switch(wpeer, normalized_axis, wclip, key, timeout_ms);
+}
+
+bool Controller::send_clipboard(const PeerConfig& peer, std::string_view clipboard_utf8,
+                                std::string_view pin_override, unsigned timeout_ms) {
+    const std::string_view key = pin_override.empty() ? std::string_view(pin_) : pin_override;
+    const auto wpeer = to_win_peer(peer);
+    const auto wclip = ui_settings::utf8_to_wide(clipboard_utf8);
+    if (win_impl_)
+        return as_win(win_impl_)->send_clipboard(wpeer, wclip, key, timeout_ms);
+    flow::Controller tmp;
+    return tmp.send_clipboard(wpeer, wclip, key, timeout_ms);
+}
+
+bool Controller::ping_peer(std::string_view host, unsigned port, std::string_view pin_override,
+                           unsigned timeout_ms) {
+    const std::string_view key = pin_override.empty() ? std::string_view(pin_) : pin_override;
+    const auto whost = ui_settings::utf8_to_wide(host);
+    if (win_impl_)
+        return as_win(win_impl_)->ping_peer(whost, port, key, timeout_ms);
+    flow::Controller tmp;
+    return tmp.ping_peer(whost, port, key, timeout_ms);
+}
+
+bool Controller::broadcast_presence(unsigned udp_port, std::string_view target_address) {
+    if (win_impl_)
+        return as_win(win_impl_)->broadcast_presence(udp_port, target_address);
+    flow::Controller tmp;
+    return tmp.broadcast_presence(udp_port, target_address);
+}
+
+} // namespace loo_flow
+#endif // _WIN32

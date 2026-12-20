@@ -167,6 +167,9 @@ private:
     std::mutex nonce_mutex_;
     std::deque<std::string> recent_nonce_order_;
     std::unordered_set<std::string> recent_nonces_;
+#ifdef _WIN32
+    void* win_impl_{nullptr};
+#endif
 };
 
 } // namespace loo_flow
