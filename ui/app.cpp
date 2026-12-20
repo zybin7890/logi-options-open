@@ -5,6 +5,9 @@
 #include <QStandardPaths>
 #endif
 #include "../windows-native/native_smartshift.hpp"
+#include "../windows-native/native_dpi.hpp"
+#include <QSysInfo>
+#include <QSettings>
 #include <QRadioButton>
 #include "ring_ui.hpp"
 #include "device_canvas.hpp"
@@ -610,7 +613,51 @@ public:
             });
         tabs->addTab(flowPage_, QStringLiteral("Flow"));
 #else
-        tabs->addTab(informationPage(QStringLiteral("Easy-Switch"),QStringLiteral("按下鼠标底部的 Easy-Switch 按钮，在已配对的电脑之间切换。")),QStringLiteral("Easy-Switch"));
+        auto* easy=new QWidget;
+        auto* hosts=new QHBoxLayout(easy);
+        hosts->setSpacing(0);
+        hosts->addStretch();
+        auto* underside=new QLabel;
+        underside->setPixmap(loo_ui::assetPixmap("back.png"));
+        underside->setScaledContents(true);
+        underside->setFixedSize(312,462);
+        hosts->addWidget(underside);
+        auto* panel=new QWidget;
+        panel->setFixedWidth(348);
+        auto* column=new QVBoxLayout(panel);
+        column->setContentsMargins(0,0,0,0);column->setSpacing(0);
+        auto* help=new QLabel(QStringLiteral("<span style='font-size:23px;font-weight:600'>Easy-Switch</span><br>按下 Easy-Switch 按钮，在已配对电脑之间切换。"));
+        help->setWordWrap(true);help->setContentsMargins(28,20,28,20);
+        column->addWidget(help);
+        QList<QLabel*> badges,descriptions;
+        for(int n=1;n<=3;++n){
+            auto* row=new QWidget;row->setStyleSheet("background:#000;");
+            auto* line=new QHBoxLayout(row);line->setContentsMargins(28,10,18,10);line->setSpacing(22);
+            auto* badge=new QLabel(QString::number(n));badge->setFixedSize(38,46);badge->setAlignment(Qt::AlignCenter);
+            auto* description=new QLabel;description->setTextFormat(Qt::PlainText);description->setWordWrap(true);
+            line->addWidget(badge);line->addWidget(description,1);row->setMinimumHeight(82);
+            badges.append(badge);descriptions.append(description);column->addWidget(row);
+        }
+        auto displayHosts=[badges,descriptions](const QJsonArray& data){
+            for(int n=0;n<3;++n){
+                QJsonObject host;
+                for(const auto& item:data)if(item.toObject().value("slot").toInt()==n+1)host=item.toObject();
+                const bool current=host.value("current").toBool();
+                const auto paired=host.value("paired");
+                badges[n]->setStyleSheet(current?"background:#00deca;color:black;border-radius:19px;":"border:1px solid #777;color:#888;border-radius:19px;");
+                descriptions[n]->setStyleSheet(current?"color:white;font-weight:600;":"color:#888;");
+                descriptions[n]->setText(current?QSysInfo::machineHostName()+"\n"+QSysInfo::prettyProductName():
+                    !paired.isBool()?QStringLiteral("未读取"):paired.toBool()?QStringLiteral("已配对的电脑"):QStringLiteral("没有已配对的电脑"));
+            }
+        };
+        displayHosts({});
+        hosts->addWidget(panel,0,Qt::AlignVCenter);hosts->addStretch();
+        tabs->addTab(easy,QStringLiteral("Easy-Switch"));
+        connect(tabs,&QTabWidget::currentChanged,this,[this,displayHosts](int index){
+            if(index==5 && runtime_)submit({"hosts",{"hosts-json"},[displayHosts](bool ok,const QString& output,const QString&){
+                displayHosts(ok?QJsonDocument::fromJson(output.toUtf8()).array():QJsonArray{});
+            }});
+        });
         tabs->addTab(informationPage(QStringLiteral("Flow"),QStringLiteral("当前版本尚未实现跨电脑跟随和剪贴板。")),QStringLiteral("Flow"));
 #endif
         auto* settings = new QWidget;
@@ -760,7 +807,7 @@ public:
         deviceCard->setText(QStringLiteral("MX Master 3S"));
         deviceCard->setIcon(QIcon(loo_ui::assetPixmap(QStringLiteral("front.png"))));
         deviceCard->setIconSize(QSize(154,225));
-        deviceCard->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        deviceCard->setToolButtonStyle(Qt::ToolButtonIconOnly);
         deviceCard->setFixedSize(184,250);
         deviceCard->setStyleSheet("QToolButton{background:transparent;border:0;padding:0;font-size:16px;}QToolButton:hover{color:#00d8c6;}");
         auto* addDevice=new QPushButton(QStringLiteral("添加设备"));
@@ -772,7 +819,9 @@ public:
         homeLayout->setRowStretch(0,1);
         homeLayout->setRowStretch(3,1);
         homeLayout->addWidget(deviceCard,1,1,Qt::AlignCenter);
-        homeLayout->addWidget(addDevice,1,2,Qt::AlignLeft|Qt::AlignVCenter);
+        header->insertWidget(header->indexOf(refresh),addDevice);
+        refresh->setToolTip(refresh->text());refresh->setAccessibleName(refresh->text());refresh->setText({});
+        refresh->setFixedSize(38,38);refresh->setProperty("iconButton",true);
         tabs->addTab(homePage,QStringLiteral("首页"));
         connect(deviceCard,&QToolButton::clicked,this,[tabs]{tabs->setCurrentIndex(1);});
         connect(settingsShortcut,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(7);});
@@ -797,14 +846,14 @@ public:
             connect(button,&QPushButton::clicked,this,[this,index]{pages_->setCurrentIndex(index);});
         }
         navigation->addStretch();
-        connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut](int index){
+        connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut,addDevice](int index){
             smartTools_->setVisible(index==2 && smartStack_->currentIndex()==0);
             if(auto* button=navGroup->button(index))button->setChecked(true);
             const bool editing=(index==0 && pointerCanvas_->selectedIndex()>=0)||(index==1 && buttonCanvas_->selectedIndex()>=0);
             navigationWidget->setVisible(index!=8 && index!=2 && index!=3 && !editing);
             const auto hour=QTime::currentTime().hour();
             heading->setText(index==8?(hour<11?QStringLiteral("早上好"):hour<18?QStringLiteral("下午好"):QStringLiteral("晚上好")):index==2?QStringLiteral("Smart Actions"):index==3?QStringLiteral("Actions Ring"):QStringLiteral("MX Master 3S"));
-            heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);refresh->setVisible(index==8);settingsShortcut->setVisible(index==8);
+            heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);addDevice->setVisible(index==8);refresh->setVisible(index==8);settingsShortcut->setVisible(index==8);
             headerInset_->setFixedWidth(editing?drawerWidth():0);
             profileEditor_->hide();rebuildProfiles();
         });
@@ -957,6 +1006,8 @@ public:
             const auto found = std::find(dpiChoices_.begin(), dpiChoices_.end(), dpi.toInt());
             if (found != dpiChoices_.end()) slider_->setValue(static_cast<int>(found - dpiChoices_.begin()));
         }
+        if(dpi.isDouble() && (dpi.toInt()>4000 || dpiChoices_.isEmpty() || dpiChoices_.back()<8000))extended_->setChecked(true);
+        syncSpeedView();
         const auto shift = settings.value(QStringLiteral("smartshift"));
         shiftToggle_->setEnabled(shift.isDouble());
         shiftToggle_->setChecked(shift.toInt()>0);
@@ -1098,7 +1149,8 @@ private:
         const auto dpi=confirmedSettings_.value("dpi");
         pointerCanvas_->setLabels({QStringLiteral("滚动方向：%1\n高分辨率：%2\nSmartShift：%3")
             .arg(state("invert","反向","标准"),state("hires","开启","关闭"),state("smartshift","开启","关闭")),
-            dpi.isDouble()?QStringLiteral("速度：%1 DPI").arg(dpi.toInt()):QStringLiteral("未读取"),
+            dpi.isDouble()?(extended_->isChecked()?QStringLiteral("速度：%1 DPI").arg(dpi.toInt()):
+                QStringLiteral("速度：%1%").arg(native_dpi::to_percent(dpi.toInt(),false))):QStringLiteral("未读取"),
             QStringLiteral("速度：%1%\n滚动方向：%2").arg(thumbSpeed_->value())
                 .arg(state("thumb-invert","反向","默认"))});
     }
@@ -1184,6 +1236,20 @@ private:
         }
         rebuildProfiles();
     }
+    void syncSpeedView() {
+        const bool available=dpi_->isEnabled();
+        const bool precise=extended_->isChecked();
+        dpi_->setVisible(available && precise);
+        dpiUnit_->setVisible(available && precise);
+        dpiPercent_->setVisible(available && !precise);
+        dpiUnavailable_->setVisible(!available);
+        extended_->setEnabled(available && !dpiChoices_.isEmpty() && dpiChoices_.back()>=8000);
+        const QSignalBlocker guard(slider_);
+        const int percent=int(native_dpi::to_percent(dpi_->value(),false));
+        dpiPercent_->setText(QString::number(percent)+"%");
+        slider_->setRange(0,precise?std::max(0,int(dpiChoices_.size())-1):100);
+        slider_->setValue(precise?int(dpiChoices_.indexOf(dpi_->value())):percent);
+    }
     int drawerWidth() const {return std::clamp(width()/3,352,600);}
     void resizeEvent(QResizeEvent* event)override {
         QMainWindow::resizeEvent(event);
@@ -1222,10 +1288,26 @@ private:
         dpi_->setEnabled(false); slider_->setEnabled(false);
         auto* valueLayout=new QVBoxLayout;
         valueLayout->setSpacing(14);
+        auto* details=new QLabel(QStringLiteral("使用 8K DPI 传感器更快速、更精准地办公，可调节指针速度和精度以适应高分辨率显示器。"));
+        details->setWordWrap(true);details->setStyleSheet("font-size:14px;");
+        valueLayout->addWidget(details);
+        extended_=new Toggle(QStringLiteral("将传感器范围扩展至 8K DPI"),dpiRow);
+        extended_->setObjectName("extendedDpi");
+        extended_->setChecked(runtime_ && QSettings("loo","logi-option-open").value("extendedDpi",false).toBool());
+        extended_->setEnabled(false);
+        valueLayout->addWidget(extended_);
         auto* readout=new QHBoxLayout;
         readout->addWidget(new QLabel(QStringLiteral("指针速度")));readout->addStretch();
         readout->addWidget(dpi_);readout->addWidget(dpiUnavailable_);
-        readout->addSpacing(6);readout->addWidget(new QLabel("DPI"));
+        dpiUnit_=new QLabel("DPI");dpiPercent_=new QLabel;
+        dpiPercent_->setStyleSheet("color:#00deca;font-weight:600;");
+        readout->addWidget(dpiPercent_);readout->addWidget(dpiUnit_);
+        connect(extended_,&QCheckBox::toggled,this,[this](bool enabled){
+            if(loading_)return;
+            if(runtime_)QSettings("loo","logi-option-open").setValue("extendedDpi",enabled);
+            if(!enabled && dpi_->value()>4000)dpi_->setValue(4000);
+            syncSpeedView();updatePointerSummary();
+        });
         valueLayout->addLayout(readout);valueLayout->addWidget(slider_);dpiLayout->addLayout(valueLayout);
         dpi_->hide();
         form->addRow(dpiRow);
@@ -1288,7 +1370,13 @@ private:
             savedSensitivity_=value;setSetting("smartshift",int(native_smartshift::threshold(value)));
         });
         connect(slider_, &QSlider::valueChanged, this, [this](int index) {
-            if (loading_ || index < 0 || index >= dpiChoices_.size()) return;
+            if(loading_ || dpiChoices_.isEmpty())return;
+            if(!extended_->isChecked()){
+                dpiPercent_->setText(QString::number(index)+"%");
+                dpi_->setValue(int(native_dpi::from_percent(index,false)));
+                return;
+            }
+            if(index<0 || index>=dpiChoices_.size())return;
             const QSignalBlocker block(dpi_);
             dpi_->setValue(dpiChoices_[index]);
             setSetting(QStringLiteral("dpi"), dpiChoices_[index]);
@@ -1299,7 +1387,7 @@ private:
                 const auto nearest=std::min_element(dpiChoices_.cbegin(),dpiChoices_.cend(),
                     [value](int a,int b){return qAbs(a-value)<qAbs(b-value);});
                 QSignalBlocker input(dpi_),track(slider_);
-                value=*nearest;dpi_->setValue(value);slider_->setValue(int(nearest-dpiChoices_.cbegin()));
+                value=*nearest;dpi_->setValue(value);if(extended_->isChecked())slider_->setValue(int(nearest-dpiChoices_.cbegin()));
             }
             setSetting(QStringLiteral("dpi"),value);
         });
@@ -1309,7 +1397,7 @@ private:
         pointerCanvas_->selected=[this,drawer,title,form,dpiRow,speedRow,shiftBox](int index){
             form->setRowVisible(speedRow,index==2);
             pointerCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("滚轮"),QStringLiteral("指针速度"),QStringLiteral("拇指滚轮")}[index]);
-            form->setRowVisible(dpiRow,index==1);form->setRowVisible(shiftBox,index==0);form->setRowVisible(direction_,index==0);
+            form->setRowVisible(dpiRow,index==1);if(index==1)syncSpeedView();form->setRowVisible(shiftBox,index==0);form->setRowVisible(direction_,index==0);
             for(auto it=checks_.cbegin();it!=checks_.cend();++it)form->setRowVisible(it.value(),it.key()=="thumb-invert"?index==2:index==0);
             navigation_->hide();heading_->hide();headerInset_->setFixedWidth(drawerWidth());drawer->setFixedWidth(drawerWidth());drawer->show();Reveal::enter(drawer,{48,0});
         };
@@ -2019,7 +2107,7 @@ private:
                 battery_->setText(QStringLiteral("电量 —"));
                 findChild<QLabel*>("homeBattery")->setText(QStringLiteral("设备未连接"));
                 thumbInvertSupported_ = false;
-                dpi_->setEnabled(false); slider_->setEnabled(false); shiftToggle_->setEnabled(false);shiftControl_->hide();direction_->setEnabled(false);
+                dpi_->setEnabled(false);syncSpeedView(); slider_->setEnabled(false); shiftToggle_->setEnabled(false);shiftControl_->hide();direction_->setEnabled(false);
                 for (auto* check : checks_) check->setEnabled(false);
                 message(error.isEmpty() ? QStringLiteral("Invalid device status response.") : error, true);
 #ifdef Q_OS_LINUX
@@ -2153,7 +2241,8 @@ private:
     QRadioButton *standard_{},*inverted_{};
     std::optional<unsigned> savedSensitivity_;
     QSlider *slider_{},*thumbSpeed_{};
-    QLabel* dpiUnavailable_{};
+    QLabel *dpiUnavailable_{},*dpiUnit_{},*dpiPercent_{};
+    Toggle* extended_{};
     QPlainTextEdit* advanced_{};
     QPushButton *start_{}, *stop_{};
     QComboBox *profile_{}, *trigger_{};
@@ -2413,14 +2502,14 @@ int selfTest() {
     const auto path = directory.filePath(QStringLiteral("mappings.ini"));
     Window window(path, false);
     window.applyStatus(QJsonObject{{QStringLiteral("device"), QStringLiteral("Fixture mouse")},
-        {QStringLiteral("battery"), 95}, {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200}},
+        {QStringLiteral("battery"), 95}, {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200, 4000, 5000, 8000}},
         {QStringLiteral("settings"), QJsonObject{{QStringLiteral("dpi"), 1600},
             {QStringLiteral("smartshift"), 25}, {QStringLiteral("hires"), 1}, {QStringLiteral("invert"), 0}}}});
     if (!window.fixtureStateCorrect()) return 4;
     const auto capture=qEnvironmentVariable("LOGI_TEST_EVIDENCE");
     if(!capture.isEmpty()){
         if(!QDir().mkpath(capture))return 7;
-        window.resize(1440,900);
+        window.resize(1492,848);
         window.show();
         auto save=[&](const QString& file){
             QApplication::processEvents();
@@ -2435,15 +2524,24 @@ int selfTest() {
             auto* nav=window.findChild<QPushButton*>(name);
             if(!nav || nav->width()<nav->fontMetrics().horizontalAdvance(nav->text())+nav->iconSize().width()+24)return 11;
         }
+        window.findChild<QPushButton*>("nav5")->click();
+        if(!save("preview-easy.png"))return 15;
         window.findChild<QPushButton*>("nav0")->click();
         tabs->widget(0)->findChild<QPushButton*>("hotspot_1")->click();
         QEventLoop settled;
         QTimer::singleShot(240,&settled,&QEventLoop::quit);
         settled.exec();
         auto* input=window.findChild<QSpinBox*>("pointerDpi");
+        auto* mode=window.findChild<QCheckBox*>("extendedDpi");
+        if(!mode || !mode->isEnabled() || !input || input->isVisible() || !save("preview-percent.png"))return 16;
+        mode->click();
         if(!input || !input->isVisible() || input->buttonSymbols()!=QAbstractSpinBox::NoButtons)return 12;
         input->stepUp();if(input->value()!=3200)return 13;
-        input->stepDown();if(input->value()!=1600 || !save("preview-dpi.png"))return 14;
+        input->stepDown();if(input->value()!=1600)return 14;
+        input->setValue(5000);
+        if(input->value()!=5000 || !save("preview-dpi.png"))return 17;
+        mode->click();
+        if(input->value()!=4000 || input->isVisible())return 18;
         window.findChild<QPushButton*>("closePointerDrawer")->click();
         window.findChild<QPushButton*>("nav1")->click();
         tabs->widget(1)->findChild<QPushButton*>("hotspot_2")->click();
