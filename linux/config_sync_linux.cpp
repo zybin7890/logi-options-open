@@ -287,7 +287,7 @@ MappingParts split_mapping(std::string_view source) {
                 const auto value=trim(line.substr(pos+1));
                 static const std::set<std::string> allowed{"0052","0053","0056","00c3","00c4","00c3.left",
                     "00c3.right","00c3.up","00c3.down","thumb.left","thumb.right","thumb.speed"};
-                if(allowed.contains(name) && !value.empty() && value.size()<=80 &&
+                if(allowed.contains(name) && value!="Ring" && !value.empty() && value.size()<=80 &&
                    value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+_-")==value.npos){
                     // parse() has already checked the key names and speed bounds.
                     out.shared[name]=std::string(value);

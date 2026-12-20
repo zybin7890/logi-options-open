@@ -57,15 +57,15 @@ def sample(program):
 
 def main(before, after, output):
     with tempfile.TemporaryDirectory() as tmp:
-        report = {"unit": "us", "order": "one discarded warmup per variant, then AB BA AB BA AB BA"}
+        report = {"unit": "us", "order": "first process per variant, then 40 alternating AB/BA pairs, fresh temporary HOME"}
         programs = {}
         for name, rev in (("before", before), ("after", after)):
             sha = subprocess.check_output(["git", "rev-parse", "--verify", rev], text=True).strip()
             report[name] = {"commit": sha, "samples": []}
             programs[name] = build(Path(tmp) / name, sha)
-        for program in programs.values():
-            sample(program)
-        for iteration in range(6):
+        for name,program in programs.items():
+            report[name]["first_process"] = sample(program)
+        for iteration in range(40):
             for name in reversed(programs) if iteration % 2 else programs:
                 report[name]["samples"].append(sample(programs[name]))
         for name in programs:
@@ -73,6 +73,10 @@ def main(before, after, output):
                 key: statistics.median(row[key] for row in report[name]["samples"]) for key in FIELDS
             }
             print(name, report[name]["median"])
+            report[name]["p95"] = {
+                key: sorted(row[key] for row in report[name]["samples"])[37] for key in FIELDS
+            }
+            print(name, "p95", report[name]["p95"])
         path = Path(output)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(report, indent=2) + "\n")

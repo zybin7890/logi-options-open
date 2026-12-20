@@ -58,6 +58,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTimer>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 #include <QPainter>
 #include <QElapsedTimer>
@@ -1077,6 +1078,11 @@ private:
     }
     void rebuildProfiles() {
         if(!profileBar_)return;
+        QStringList signature{QString::number(pages_->currentIndex()),QString::number(profile_->currentIndex()),
+            QString::number(width()>=1100),QString::number(smartStack_?smartStack_->currentIndex():-1)};
+        for(int i=0;i<profile_->count();++i)signature.append(profile_->itemData(i).toString());
+        if(profileSignature_==signature)return;
+        profileSignature_=signature;
         while(auto* item=profileBar_->takeAt(0)){if(auto* widget=item->widget()){widget->hide();widget->deleteLater();}delete item;}
         profileBar_->addStretch();
         const bool visible=pages_ && (pages_->currentIndex()==0 || pages_->currentIndex()==1 ||
@@ -1151,6 +1157,8 @@ private:
     void resizeEvent(QResizeEvent* event)override {
         QMainWindow::resizeEvent(event);
         if(!headerInset_)return;
+        if(event->oldSize().isValid() && (event->oldSize().width()>=1100)!=(width()>=1100) && profile_ && pages_)
+            rebuildProfiles();
         if(headerInset_->width()>0 && !headerInset_->isHidden()) {
             const bool editing=pages_ && ((pages_->currentIndex()==0 && pointerCanvas_ && pointerCanvas_->selectedIndex()>=0) ||
                 (pages_->currentIndex()==1 && buttonCanvas_ && buttonCanvas_->selectedIndex()>=0));
@@ -1300,6 +1308,7 @@ private:
         auto* choices=new loo_ui::ActionList;
         connect(filter,&QLineEdit::textChanged,choices,&loo_ui::ActionList::search);
         choices->setObjectName("actionChoices");
+        choices->setUniformItemSizes(true);
         choices->setStyleSheet("QListWidget{background:transparent;border:0;outline:0;}");
         choices->setMouseTracking(true);
         choices->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -1363,7 +1372,8 @@ private:
         auto* custom=footer("bindingCustom","自定义快捷键        ›");
         const QStringList prefixes{"0052","00c4","thumb.","0056","0053","00c3"};
         auto render=[this,choices,section,scroll,more,custom,smart,prefixes,filter](int index,int mode){
-            filter->clear();filter->setVisible(mode==1);
+            {const QSignalBlocker block(filter);filter->clear();}
+            filter->setVisible(mode==1);
             const bool wheel=index==2,gesture=index==5,editing=mode==2;
             const QStringList keys=wheel?QStringList{"thumb.left","thumb.right"}:
                 gesture && mode==0?gestureKeys():QStringList{prefixes[index]};
@@ -1456,7 +1466,8 @@ private:
             }
             if(matchesPreset(globalBindings(draft_,profile),keys,values))return;
             for(int i=0;i<keys.size();++i)draft_=replaceGlobalBinding(draft_,keys[i],values[i],profile);
-            setEditors(draft_);scheduleSave();
+            setEditors(draft_,false);
+            scheduleSave(true);
         };
         auto apply=[assign,choices](QListWidgetItem* item){assign(item,choices->property("keys").toStringList());};
         connect(choices,&QListWidget::itemClicked,this,apply);
@@ -1908,7 +1919,7 @@ private:
             if(index<0 && value=="Lock"){it.value()->addItem(QStringLiteral("锁定"),value);index=it.value()->count()-1;}
             if(index>=0)it.value()->setCurrentIndex(index);else it.value()->setEditText(value);
         }
-        if (updateSteps) loadSmart();
+        if (updateSteps && smartStack_ && smartStack_->currentIndex()==1) loadSmart();
         loading_ = false;
         syncCanvases();
     }
@@ -2021,11 +2032,11 @@ private:
         check->setEnabled(thumbInvertSupported_ && loo_ui::platform::canSetThumbInvert(backendRunning_));
     }
 
-    void scheduleSave() {
+    void scheduleSave(bool discrete=false) {
         ++revision_;
         if (!runtime_) return;
         message(QStringLiteral("正在校验配置…"));
-        saveTimer_.start();
+        saveTimer_.start(discrete?0:350);
     }
 
     void validateDraft(bool start) {
@@ -2082,6 +2093,7 @@ private:
     unsigned revision_ = 0;
     QLabel *device_{}, *agent_{}, *status_{}, *battery_{};
     QHBoxLayout* profileBar_{};
+    QStringList profileSignature_;
     QWidget *profileEditor_{},*navigation_{},*profileHost_{},*headerInset_{};
     QLabel* heading_{};
     QTabWidget* pages_{};

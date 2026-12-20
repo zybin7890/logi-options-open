@@ -33,7 +33,9 @@
 #ifdef LOGI_GUI_TEST
 #include <QFile>
 #include <QTemporaryDir>
-#include <QTest>
+#include <QtTest/QTest>
+#include <QDir>
+#include <QElapsedTimer>
 #include <sys/file.h>
 #endif
 #include <QSignalBlocker>
