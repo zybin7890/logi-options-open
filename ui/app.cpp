@@ -789,6 +789,55 @@ protected:
     }
 };
 
+class RingPreviewWidget final : public QWidget {
+    QStringList labels_;
+public:
+    explicit RingPreviewWidget(QWidget* parent=nullptr):QWidget(parent) {
+        setObjectName(QStringLiteral("ringPreview"));
+        setFixedSize(380,360);
+    }
+    void setLabels(const QStringList& labels) {
+        labels_=labels;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QPointF center(width()/2.0,height()/2.0);
+        constexpr double orbit=126.0;
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor("#262626"),1.5));
+        p.drawEllipse(center,orbit,orbit);
+        constexpr double pi=3.14159265358979323846;
+        QFont f=font();f.setPixelSize(12);
+        for(int i=0;i<8;++i){
+            const double angle=(-90.0+i*45.0)*pi/180.0;
+            const QPointF pos(center.x()+orbit*std::cos(angle),center.y()+orbit*std::sin(angle));
+            const QPointF spokeStart(center.x()+38.0*std::cos(angle),center.y()+38.0*std::sin(angle));
+            const QPointF spokeEnd(center.x()+(orbit-26.0)*std::cos(angle),center.y()+(orbit-26.0)*std::sin(angle));
+            p.setPen(QPen(i==0?QColor(0,234,208,140):QColor("#2c2c2c"),1.2));
+            p.drawLine(spokeStart,spokeEnd);
+            const QRectF node(pos.x()-44.0,pos.y()-21.0,88.0,42.0);
+            p.setBrush(i==0?QColor("#102926"):QColor("#101010"));
+            p.setPen(QPen(i==0?QColor("#00ead0"):QColor("#2c2c2c"),i==0?1.6:1.2));
+            p.drawRoundedRect(node,21.0,21.0);
+            f.setWeight(i==0?QFont::Bold:QFont::Medium);
+            p.setFont(f);
+            p.setPen(i==0?QColor("#00ead0"):QColor("#e6e6e6"));
+            const QString raw=i<labels_.size()?labels_[i]:QString{};
+            const QString text=QFontMetrics(f).elidedText(raw,Qt::ElideRight,74);
+            p.drawText(node,Qt::AlignCenter,text);
+        }
+        p.setBrush(QColor("#161616"));
+        p.setPen(QPen(QColor("#2c2c2c"),1.5));
+        p.drawEllipse(center,36.0,36.0);
+        p.setBrush(QColor("#00ead0"));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(center,5.0,5.0);
+    }
+};
+
 class Window : public QMainWindow {
 #ifdef Q_OS_LINUX
 public:
@@ -1310,6 +1359,11 @@ public:
         checkStatus->setObjectName(QStringLiteral("checkDeviceStatus"));
         connect(checkStatus, &QPushButton::clicked, this, [this] { refreshAll(); });
         bodyLayout->addWidget(checkStatus, 0, Qt::AlignLeft);
+        firmwareLabel_ = new QLabel(settingsBody);
+        firmwareLabel_->setObjectName(QStringLiteral("firmwareLabel"));
+        firmwareLabel_->setStyleSheet(QStringLiteral("font-size:13px;color:#b0b0b0;background:transparent;border:0;"));
+        firmwareLabel_->hide();
+        bodyLayout->addWidget(firmwareLabel_);
         auto* serialRow = new QHBoxLayout;
         serialRow->setContentsMargins(0, 6, 0, 0);
         serialLabel_ = new QLabel(QStringLiteral("序列号：请在设备已连接时通过控制台读取"), settingsBody);
@@ -1705,7 +1759,9 @@ public:
             "QSlider::sub-page:horizontal{background:#00ead0;border-radius:2px;}"
             "QSlider::handle:horizontal{background:#000000;border:4px solid #00ead0;width:8px;margin:-6px 0;border-radius:8px;}"
             "QScrollBar:vertical{background:transparent;width:7px;margin:0;}QScrollBar::handle:vertical{background:#4a4a4a;border-radius:3px;min-height:24px;}"
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"));
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"
+            "QScrollArea#settingsScroll QScrollBar:vertical{width:4px;margin:4px 2px 4px 0;}"
+            "QScrollArea#settingsScroll QScrollBar::handle:vertical{background:#00ead0;border-radius:2px;min-height:40px;}"));
 
         process_ = new QProcess(this);
         loo_ui::platform::prepareProcess(*process_);
@@ -1765,6 +1821,11 @@ public:
             serialLabel_->setText(serial.isEmpty()
                 ? QStringLiteral("序列号：请在设备已连接时通过控制台读取")
                 : QStringLiteral("序列号：%1").arg(serial));
+        }
+        if (firmwareLabel_) {
+            const auto firmware = object.value(QStringLiteral("firmware")).toString().trimmed();
+            firmwareLabel_->setVisible(!firmware.isEmpty());
+            if (!firmware.isEmpty()) firmwareLabel_->setText(QStringLiteral("固件版本 %1").arg(firmware));
         }
         const auto settings = object.value(QStringLiteral("settings")).toObject();
         dpiChoices_.clear();
@@ -1948,8 +2009,7 @@ private:
         profileSignature_=signature;
         while(auto* item=profileBar_->takeAt(0)){if(auto* widget=item->widget()){widget->hide();widget->deleteLater();}delete item;}
         profileBar_->addStretch();
-        const bool visible=pages_ && (pages_->currentIndex()==0 || pages_->currentIndex()==1 ||
-            (pages_->currentIndex()==2 && smartStack_ && smartStack_->currentIndex()==1));
+        const bool visible=pages_ && (pages_->currentIndex()==0 || pages_->currentIndex()==1);
         profileHost_->setVisible(visible);
         if(!visible)return;
         const int count=pages_->currentIndex()==0?1:profile_->count();
@@ -2533,7 +2593,7 @@ private:
         nav->addStretch();nav->addWidget(templates);nav->addWidget(manage);nav->addStretch();
         row->addLayout(nav);row->addStretch(1);
         auto* area=new QWidget;area->setMaximumWidth(840);row->addWidget(area,6);row->addStretch(1);
-        auto* content=new QVBoxLayout(area);content->setSpacing(18);
+        auto* content=new QVBoxLayout(area);content->setSpacing(14);
         auto* bar=new QHBoxLayout(smartTools_);bar->setContentsMargins(0,0,0,0);bar->setSpacing(18);
         auto* search=new QLineEdit;search->setPlaceholderText("搜索 Smart Actions");search->setClearButtonEnabled(true);
         search->setFixedWidth(270);search->setObjectName("smartSearch");bar->addWidget(search);
@@ -2541,13 +2601,13 @@ private:
         create->setCursor(Qt::PointingHandCursor);
         create->setStyleSheet("QPushButton{background:#00ead0;color:#000000;border:0;border-radius:6px;padding:10px 22px;font-weight:600;}QPushButton:hover{background:#03dbc3;}");
         bar->addWidget(create);
-        auto* banner=new QWidget;banner->setObjectName("smartBanner");auto* note=new QHBoxLayout(banner);note->setContentsMargins(20,14,14,14);
+        auto* banner=new QWidget;banner->setObjectName("smartBanner");auto* note=new QHBoxLayout(banner);note->setContentsMargins(20,12,14,12);
         auto* tip=new QLabel;tip->setWordWrap(true);tip->setTextFormat(Qt::PlainText);
         banner->setStyleSheet("QWidget#smartBanner{background:#102926;border:1px solid #00ead0;border-radius:8px;font-size:14px;}QWidget#smartBanner QLabel{background:transparent;color:#fbfbfb;font-weight:500;border:0;}");
         auto* dismiss=new QPushButton("×");dismiss->setFixedSize(32,32);dismiss->setAccessibleName("关闭提示");
         dismiss->setCursor(Qt::PointingHandCursor);
         dismiss->setStyleSheet("QPushButton{background:transparent;color:#c6c6c6;border:0;border-radius:16px;font-size:18px;padding:0;}QPushButton:hover{color:#00ead0;background:rgba(0,234,208,0.14);}");
-        note->addWidget(tip,1);note->addWidget(dismiss,0,Qt::AlignTop);banner->setMinimumHeight(82);
+        note->addWidget(tip,1);note->addWidget(dismiss,0,Qt::AlignTop);banner->setMinimumHeight(64);
         connect(dismiss,&QPushButton::clicked,banner,&QWidget::hide);
         content->addWidget(banner);
         auto* filters=new QHBoxLayout;
@@ -2562,7 +2622,7 @@ private:
         filters->addStretch();content->addLayout(filters);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
         scroll->setStyleSheet("QScrollArea{background:transparent;border:0;}QScrollArea > QWidget > QWidget{background:transparent;}");
-        auto* grid=new QWidget;auto* cards=new QGridLayout(grid);cards->setHorizontalSpacing(14);cards->setVerticalSpacing(14);cards->setContentsMargins(0,0,4,28);cards->setAlignment(Qt::AlignTop);
+        auto* grid=new QWidget;auto* cards=new QGridLayout(grid);cards->setHorizontalSpacing(14);cards->setVerticalSpacing(12);cards->setContentsMargins(0,0,4,16);cards->setAlignment(Qt::AlignTop);
         for(int i=0;i<3;++i)cards->setColumnStretch(i,1);
         scroll->setWidget(grid);content->addWidget(scroll,1);
         connect(create,&QPushButton::clicked,this,[this]{
@@ -2576,20 +2636,26 @@ private:
             int count=0;
             auto card=[&](QString title,QString subtitle,QString iconName,auto activate){
                 if(!(title+" "+subtitle).contains(search->text().trimmed(),Qt::CaseInsensitive))return;
-                auto* button=new QPushButton;button->setFixedHeight(176);
+                auto* button=new QPushButton;button->setFixedHeight(136);
                 button->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);button->setToolTip(subtitle);
                 button->setAccessibleName(title);button->setAccessibleDescription(subtitle);
                 button->setCursor(Qt::PointingHandCursor);
                 button->setStyleSheet("QPushButton{background:#0b0b0b;border:1px solid #1f1f1f;border-radius:8px;}QPushButton:hover,QPushButton:focus{background:#121212;border-color:#00ead0;}");
-                auto* body=new QVBoxLayout(button);body->setContentsMargins(18,16,18,16);body->setSpacing(6);
+                auto* body=new QVBoxLayout(button);body->setContentsMargins(16,13,16,13);body->setSpacing(6);
                 auto* mark=new QLabel;mark->setPixmap(glyph(iconName,QColor("#00ead0")).pixmap(24,24));
-                auto* name=new QLabel(title);auto* summary=new QLabel(subtitle);
-                for(auto* label:{mark,name,summary}){
-                    label->setAttribute(Qt::WA_TransparentForMouseEvents);label->setWordWrap(true);label->setTextFormat(Qt::PlainText);
-                    label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-                    label->setStyleSheet(label==name?"background:transparent;color:#fbfbfb;font-size:17px;font-weight:700;border:0;":"background:transparent;color:#9a9a9a;font-size:12px;border:0;");
-                }
-                body->addWidget(mark);body->addSpacing(8);body->addWidget(name);body->addStretch();body->addWidget(summary);
+                mark->setFixedSize(24,24);mark->setAttribute(Qt::WA_TransparentForMouseEvents);
+                mark->setStyleSheet("background:transparent;border:0;");
+                auto* name=new QLabel(title);
+                name->setAttribute(Qt::WA_TransparentForMouseEvents);name->setWordWrap(false);name->setTextFormat(Qt::PlainText);
+                name->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+                name->setStyleSheet("background:transparent;color:#fbfbfb;font-size:16px;font-weight:700;border:0;");
+                auto* summary=new QLabel(subtitle);
+                summary->setAttribute(Qt::WA_TransparentForMouseEvents);summary->setWordWrap(true);summary->setTextFormat(Qt::PlainText);
+                summary->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+                summary->setMinimumHeight(18);summary->setMaximumHeight(36);
+                summary->setAlignment(Qt::AlignLeft|Qt::AlignTop);
+                summary->setStyleSheet("background:transparent;color:#9a9a9a;font-size:12px;border:0;");
+                body->addWidget(mark);body->addSpacing(2);body->addWidget(name);body->addStretch();body->addWidget(summary);
                 connect(button,&QPushButton::clicked,this,activate);
                 cards->addWidget(button,count/3,count%3);++count;
             };
@@ -2882,7 +2948,32 @@ private:
             ring->selected = [this](const QString& action) { playSequence(action); };
             ring->show(); ring->activateWindow();
         });
+        layout->addSpacing(18);
+        ringPreview_ = new RingPreviewWidget(page);
+        layout->addWidget(ringPreview_, 0, Qt::AlignHCenter);
+        updateRingPreview();
         layout->addStretch(); return page;
+    }
+
+    void updateRingPreview() {
+        if (!ringPreview_) return;
+        const auto items = loo_ui::readRing(draft_).value(QStringLiteral("ring"));
+        const QStringList defaults{
+            QStringLiteral("播放 / 暂停"), QStringLiteral("媒体控制"),
+            QStringLiteral("静音"), QStringLiteral("显示桌面"),
+            QStringLiteral("任务视图"), QStringLiteral("屏幕截图"),
+            QStringLiteral("复制"), QStringLiteral("粘贴")};
+        QStringList labels;
+        if (items.isEmpty()) {
+            labels = defaults;
+        } else {
+            for (const auto& entry : items) {
+                if (labels.size() >= 8) break;
+                labels.append(entry.label);
+            }
+            for (int i = labels.size(); i < 8; ++i) labels.append(defaults[i]);
+        }
+        ringPreview_->setLabels(labels);
     }
 
     QWidget* advancedPage() {
@@ -2929,6 +3020,7 @@ private:
             if(index>=0)it.value()->setCurrentIndex(index);else it.value()->setEditText(value);
         }
         if (updateSteps && smartStack_ && smartStack_->currentIndex()==1) loadSmart();
+        updateRingPreview();
         loading_ = false;
         syncCanvases();
     }
@@ -3100,7 +3192,8 @@ private:
     bool runtime_ = true, loading_ = false, timedOut_ = false;
     bool backendRunning_ = false, thumbInvertSupported_ = false;
     unsigned revision_ = 0;
-    QLabel *device_{}, *serialLabel_{}, *agent_{}, *status_{}, *battery_{};
+    QLabel *device_{}, *serialLabel_{}, *firmwareLabel_{}, *agent_{}, *status_{}, *battery_{};
+    RingPreviewWidget* ringPreview_{};
     Toggle* autostartToggle_{};
     QComboBox* logLevelCombo_{};
     QHBoxLayout* profileBar_{};
@@ -3388,7 +3481,9 @@ int selfTest() {
     if(!capture.isEmpty()){
         if(!QDir().mkpath(capture))return 7;
         window.applyStatus(QJsonObject{{QStringLiteral("device"), QStringLiteral("MX Master 3S")},
-            {QStringLiteral("battery"), 90}, {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200, 4000, 5000, 8000}},
+            {QStringLiteral("battery"), 90}, {QStringLiteral("firmware"), QStringLiteral("RBM 22.02.B0009")},
+            {QStringLiteral("serial"), QStringLiteral("EFF039C0")},
+            {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200, 4000, 5000, 8000}},
             {QStringLiteral("settings"), QJsonObject{{QStringLiteral("dpi"), 1600},
                 {QStringLiteral("smartshift"), 25}, {QStringLiteral("hires"), 1}, {QStringLiteral("invert"), 0},
                 {QStringLiteral("thumb-invert"), 0}}}});
@@ -3446,7 +3541,9 @@ int selfTest() {
         input->setValue(5000);
         // Simulate hardware confirmation so the preview reflects synchronized input + callout.
         window.applyStatus(QJsonObject{{QStringLiteral("device"), QStringLiteral("MX Master 3S")},
-            {QStringLiteral("battery"), 90}, {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200, 4000, 5000, 8000}},
+            {QStringLiteral("battery"), 90}, {QStringLiteral("firmware"), QStringLiteral("RBM 22.02.B0009")},
+            {QStringLiteral("serial"), QStringLiteral("EFF039C0")},
+            {QStringLiteral("dpi_choices"), QJsonArray{800, 1600, 3200, 4000, 5000, 8000}},
             {QStringLiteral("settings"), QJsonObject{{QStringLiteral("dpi"), 5000},
                 {QStringLiteral("smartshift"), 25}, {QStringLiteral("hires"), 1}, {QStringLiteral("invert"), 0},
                 {QStringLiteral("thumb-invert"), 0}}}});
