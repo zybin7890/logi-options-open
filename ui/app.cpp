@@ -2526,6 +2526,8 @@ private:
     void filterAppPicker(const QString& query) {
         if (!appPickerList_) return;
         const auto q = query.trimmed();
+        const auto queryKey = loo_ui::platform::profileName(q);
+        int exactMatch = -1;
         int firstVisible = -1;
         for (int i = 0; i < appPickerList_->count(); ++i) {
             auto* item = appPickerList_->item(i);
@@ -2537,9 +2539,10 @@ private:
                 remark.contains(q, Qt::CaseInsensitive) ||
                 key.contains(q, Qt::CaseInsensitive);
             item->setHidden(!match);
+            if (match && key == queryKey) exactMatch = i;
             if (match && firstVisible < 0) firstVisible = i;
         }
-        appPickerList_->setCurrentRow(firstVisible);
+        appPickerList_->setCurrentRow(exactMatch >= 0 ? exactMatch : firstVisible);
     }
     void commitProfile(const QString& rawKey, const QString& explicitTitle = {}, const QString& explicitNote = {}) {
         if (!isValidProfileKey(rawKey)) return;
@@ -4607,6 +4610,8 @@ int interactionTests() {
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("openAddProfile")),Qt::LeftButton);
     auto* appPicker = window.findChild<QListWidget*>(QStringLiteral("appPickerList"));
     if (!appPicker || appPicker->count() < 3) return 67;
+    auto* drawerHost = window.findChild<QWidget*>(QStringLiteral("rightDrawerHost"));
+    if (!drawerHost || !await([&] { return !drawerHost->graphicsEffect(); })) return 69;
     if (!screenshot(window, QStringLiteral("preview-add-app-drawer.png"))) return 26;
     auto* profileName = window.findChild<QLineEdit*>(QStringLiteral("profileName"));
     QTest::mouseClick(profileName, Qt::LeftButton); QTest::keyClicks(profileName, "firefox");
@@ -4618,7 +4623,12 @@ int interactionTests() {
     if (!await([&] {
         const auto meta = readSectionMeta(readFile(path)).value(testProfile);
         return !meta.title.isEmpty() && meta.note == QStringLiteral("Browser = test");
-    })) return 13;
+    })) {
+        const auto* status = window.findChild<QLabel*>(QStringLiteral("statusMessage"));
+        std::fprintf(stderr, "Expected %s; validation: %s; fixture: %s\n",
+                     qPrintable(testProfile), status ? qPrintable(status->text()) : "(none)", qPrintable(readFile(path)));
+        return 13;
+    }
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav1")),Qt::LeftButton);
     auto* actions=window.findChild<QListWidget*>("actionChoices");
     auto pick=[&](QString label){
@@ -4883,7 +4893,10 @@ int main(int argc, char** argv) {
 #ifdef LOGI_GUI_TEST
     qputenv("LOGI_GUI_TRACE","1");
     const int result = application.arguments().contains(QStringLiteral("--standalone-ring"))?standaloneRingTest():interactionTests();
-    if (result) qCritical("Qt interaction test failed at checkpoint %d", result);
+    if (result) {
+        std::fprintf(stderr, "Qt interaction test failed at checkpoint %d\n", result);
+        std::fflush(stderr);
+    }
     return result;
 #endif
     if (application.arguments().contains(QStringLiteral("--self-test"))) return selfTest();
