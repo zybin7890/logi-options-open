@@ -15,6 +15,21 @@ QStringList startArguments(const QString& config, bool takeOverOfficial = true);
 QString actionShortcut(const QString& portableChord);
 QString desktopNavigation(bool right);
 QString profileName(const QString& name);
+struct DiscoveredApp {
+    QString profileKey;
+    QString exePath;
+    QString name;
+    QString remark;
+    bool running{false};
+};
+struct ExecutableMetadata {
+    QString productName;
+    QString fileDescription;
+    QString comments;
+};
+QStringList runningApplicationPaths();
+QString registeredAppPath(const QString& exeName);
+ExecutableMetadata executableMetadata(const QString& path);
 bool canSetThumbInvert(bool backendRunning);
 bool stopConfirmsRestoration();
 void prepareProcess(QProcess& process);

@@ -3,7 +3,18 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QSet>
+#include <QSettings>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace loo_ui::platform {
 QString configPath() {
@@ -79,6 +90,138 @@ QString profileName(const QString& name) {
         normalized+=QStringLiteral(".exe");
 #endif
     return normalized;
+}
+#ifdef Q_OS_WIN
+namespace {
+bool isSkippedShellExe(const QString& fileName) {
+    static const QSet<QString> skipped{
+        QStringLiteral("textinputhost.exe"),
+        QStringLiteral("applicationframehost.exe"),
+        QStringLiteral("shellexperiencehost.exe"),
+        QStringLiteral("searchhost.exe"),
+        QStringLiteral("startmenuexperiencehost.exe"),
+        QStringLiteral("lockapp.exe"),
+        QStringLiteral("loo.exe"),
+        QStringLiteral("logi-native.exe"),
+        QStringLiteral("logi-cli.exe"),
+    };
+    return skipped.contains(fileName.toLower());
+}
+struct RunningAppEnumContext {
+    QStringList paths;
+    QSet<QString> seen;
+};
+BOOL CALLBACK enumRunningAppsProc(HWND hwnd, LPARAM lparam) {
+    if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == 0) return TRUE;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return TRUE;
+    wchar_t buffer[1024];
+    DWORD size = static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0]));
+    const bool ok = QueryFullProcessImageNameW(process, 0, buffer, &size) != 0;
+    CloseHandle(process);
+    if (!ok || size == 0) return TRUE;
+    const QString rawPath = QString::fromWCharArray(buffer, static_cast<int>(size));
+    const QFileInfo info(rawPath);
+    if (!info.exists() || info.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) != 0) return TRUE;
+    if (isSkippedShellExe(info.fileName())) return TRUE;
+    const QString canonical = info.canonicalFilePath().isEmpty()
+        ? QDir::cleanPath(rawPath).toLower()
+        : info.canonicalFilePath().toLower();
+    auto* ctx = reinterpret_cast<RunningAppEnumContext*>(lparam);
+    if (!ctx->seen.contains(canonical)) {
+        ctx->seen.insert(canonical);
+        ctx->paths.append(QDir::cleanPath(rawPath));
+    }
+    return TRUE;
+}
+}
+#endif
+QStringList runningApplicationPaths() {
+#ifdef Q_OS_WIN
+    RunningAppEnumContext ctx;
+    EnumWindows(&enumRunningAppsProc, reinterpret_cast<LPARAM>(&ctx));
+    return ctx.paths;
+#else
+    return {};
+#endif
+}
+QString registeredAppPath(const QString& exeName) {
+#ifdef Q_OS_WIN
+    const QString clean = exeName.trimmed();
+    if (clean.isEmpty()) return {};
+    const QStringList roots{
+        QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") + clean,
+        QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") + clean,
+    };
+    for (const auto& root : roots) {
+        const QSettings reg(root, QSettings::NativeFormat);
+        QString candidate = reg.value(QStringLiteral(".")).toString().trimmed();
+        if (candidate.startsWith('"') && candidate.endsWith('"') && candidate.size() > 1)
+            candidate = candidate.mid(1, candidate.size() - 2).trimmed();
+        if (!candidate.isEmpty() && QFileInfo::exists(candidate))
+            return QDir::cleanPath(candidate);
+    }
+#else
+    (void)exeName;
+#endif
+    return {};
+}
+ExecutableMetadata executableMetadata(const QString& path) {
+    ExecutableMetadata meta;
+#ifdef Q_OS_WIN
+    if (path.isEmpty() || !QFileInfo::exists(path)) return meta;
+    const std::wstring wpath = QDir::toNativeSeparators(path).toStdWString();
+    DWORD handle = 0;
+    const DWORD size = GetFileVersionInfoSizeW(wpath.c_str(), &handle);
+    if (size == 0) return meta;
+    QByteArray buffer(static_cast<qsizetype>(size), '\0');
+    if (!GetFileVersionInfoW(wpath.c_str(), handle, size, buffer.data())) return meta;
+
+    QStringList langs;
+    auto addLang = [&langs](const QString& tag) {
+        const auto lower = tag.toLower();
+        if (!langs.contains(lower)) langs.append(lower);
+    };
+    struct LangCodePage { WORD language; WORD codePage; };
+    LPVOID rawTrans = nullptr;
+    UINT transLen = 0;
+    if (VerQueryValueW(buffer.constData(), L"\\VarFileInfo\\Translation", &rawTrans, &transLen) &&
+        rawTrans && transLen >= sizeof(LangCodePage)) {
+        const auto* pairs = static_cast<const LangCodePage*>(rawTrans);
+        const UINT count = transLen / sizeof(LangCodePage);
+        for (UINT i = 0; i < count; ++i)
+            addLang(QString::asprintf("%04x%04x", pairs[i].language, pairs[i].codePage));
+    }
+    addLang(QStringLiteral("080404b0"));
+    addLang(QStringLiteral("040904b0"));
+    addLang(QStringLiteral("040904e4"));
+
+    auto queryString = [&buffer, &langs](const QString& field) -> QString {
+        for (const auto& lang : langs) {
+            const std::wstring subBlock =
+                (QStringLiteral("\\StringFileInfo\\") + lang + QStringLiteral("\\") + field).toStdWString();
+            LPVOID rawValue = nullptr;
+            UINT valueLen = 0;
+            if (VerQueryValueW(buffer.constData(), subBlock.c_str(), &rawValue, &valueLen) && rawValue && valueLen > 0) {
+                const auto* text = static_cast<const wchar_t*>(rawValue);
+                size_t chars = 0;
+                while (chars < static_cast<size_t>(valueLen) && text[chars] != L'\0') ++chars;
+                const QString value = QString::fromWCharArray(text, static_cast<int>(chars)).trimmed();
+                if (!value.isEmpty()) return value;
+            }
+        }
+        return {};
+    };
+    meta.productName = queryString(QStringLiteral("ProductName"));
+    meta.fileDescription = queryString(QStringLiteral("FileDescription"));
+    meta.comments = queryString(QStringLiteral("Comments"));
+#else
+    (void)path;
+#endif
+    return meta;
 }
 QString desktopNavigation(bool right) {
 #ifdef Q_OS_WIN

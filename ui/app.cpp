@@ -25,12 +25,14 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
 #include <QStyledItemDelegate>
 #include <QListView>
 #include <QGraphicsEffect>
 #include <QStyleOptionViewItem>
 #include <QDir>
 #include <QFile>
+#include <QSet>
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QFileIconProvider>
@@ -94,9 +96,9 @@
 #ifdef Q_OS_LINUX
 #include "linux_panel.hpp"
 #include "../linux/autostart_linux.hpp"
+#endif
 #include <QCloseEvent>
 #include <QSystemTrayIcon>
-#endif
 #ifdef LOGI_GUI_TEST
 #include <QtTest/QTest>
 #include <QDebug>
@@ -201,15 +203,28 @@ QIcon glyph(const QString& name,const QColor& color=QColor("#eeeeee")) {
     else {p.drawRoundedRect(QRectF(5,5,22,22),4,4);p.drawLine(5,11,27,11);}
     return QIcon(image);
 }
-QIcon applicationIcon(QString name) {
+QIcon applicationIcon(QString name, const QString& resolvedPath = {}) {
     name.replace('\\','/');const auto base=QFileInfo(name).completeBaseName().toLower();
     const auto asset=base=="firefox"?QStringLiteral("firefox.png"):base=="chrome"?QStringLiteral("chrome.png"):
         (base=="wps" || base=="ksolaunch" || base=="et" || base=="wpp")?QStringLiteral("wps.png"):QString{};
+    QString assetPath;
     if(!asset.isEmpty()){
-        const auto path=loo_ui::assetPath(asset);
-        if(!path.startsWith(":/"))return QIcon(path);
+        assetPath=loo_ui::assetPath(asset);
+        if(!assetPath.startsWith(":/"))return QIcon(assetPath);
+    }
+    if(!resolvedPath.isEmpty()){
+        if(QFileInfo::exists(resolvedPath)){
+            QFileIconProvider icons;
+            const auto icon=icons.icon(QFileInfo(resolvedPath));
+            if(!icon.isNull())return icon;
+        }else{
+            const auto themedResolved=QIcon::fromTheme(resolvedPath);
+            if(!themedResolved.isNull())return themedResolved;
+        }
+    }
+    if(!assetPath.isEmpty()){
         const auto installed=QIcon::fromTheme(base);
-        return installed.isNull()?QIcon(path):installed;
+        return installed.isNull()?QIcon(assetPath):installed;
     }
     const auto executable=QFileInfo::exists(name)?name:QStandardPaths::findExecutable(name);
     if(!executable.isEmpty()){QFileIconProvider icons;const auto icon=icons.icon(QFileInfo(executable));if(!icon.isNull())return icon;}
@@ -274,6 +289,151 @@ QString replaceGlobalBinding(const QString& source, const QString& key, const QS
             }
         }
         lines.insert(end, replacement);
+    }
+    return lines.join('\n');
+}
+
+QString removeConfigSection(const QString& source, const QString& section) {
+    QStringList result;
+    bool skipping = false;
+    for (const auto& line : source.split('\n')) {
+        const auto trimmed = line.trimmed();
+        if (trimmed.startsWith('[')) {
+            skipping = trimmed.compare('[' + section + ']', Qt::CaseInsensitive) == 0;
+            if (skipping) continue;
+        }
+        if (!skipping) result.append(line);
+    }
+    while (!result.isEmpty() && result.back().trimmed().isEmpty()) result.removeLast();
+    return result.isEmpty() ? QString{} : result.join('\n') + '\n';
+}
+
+QString sanitizeSingleLine(QString value) {
+    value.replace('\r', ' ');
+    value.replace('\n', ' ');
+    return value.simplified();
+}
+
+QString titleCaseBaseName(const QString& key) {
+    QString base = key.trimmed();
+    if (base.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) base.chop(4);
+    if (!base.isEmpty() && base[0].isLetter()) base[0] = base[0].toUpper();
+    return base.isEmpty() ? key : base;
+}
+
+bool isUsefulRemark(const QString& candidate, const QString& name) {
+    const auto clean = sanitizeSingleLine(candidate);
+    if (clean.isEmpty()) return false;
+    if (clean.contains(QStringLiteral(":\\")) || clean.contains(QStringLiteral(":/")) ||
+        clean.startsWith('/') || clean.startsWith(QStringLiteral("\\\\"))) return false;
+    if (clean.compare(name.trimmed(), Qt::CaseInsensitive) == 0) return false;
+    const auto nameBase = QFileInfo(name).completeBaseName();
+    if (!nameBase.isEmpty() && clean.compare(nameBase, Qt::CaseInsensitive) == 0) return false;
+    static const QSet<QString> boilerplate{
+        QStringLiteral("application"),
+        QStringLiteral("setup"),
+        QStringLiteral("installer"),
+        QStringLiteral("bootstrapper"),
+        QStringLiteral("launcher"),
+        QStringLiteral("executable"),
+        QStringLiteral("program"),
+        QStringLiteral("microsoft windows"),
+        QStringLiteral("unknown"),
+        QStringLiteral("程序"),
+        QStringLiteral("应用程序"),
+        QStringLiteral("安装程序"),
+    };
+    return !boilerplate.contains(clean.toLower());
+}
+
+struct CuratedAppInfo { QString title; QString remark; };
+CuratedAppInfo curatedAppInfo(const QString& keyOrBase) {
+    QString base = keyOrBase.trimmed().toLower();
+    if (base.endsWith(QStringLiteral(".exe"))) base.chop(4);
+    if (base == QStringLiteral("firefox"))
+        return {QStringLiteral("Mozilla Firefox"), QStringLiteral("网页浏览器 · 拇指滚轮切换标签页")};
+    if (base == QStringLiteral("chrome"))
+        return {QStringLiteral("Google Chrome"), QStringLiteral("网页浏览器 · 拇指滚轮切换标签页")};
+    if (base == QStringLiteral("msedge"))
+        return {QStringLiteral("Microsoft Edge"), QStringLiteral("网页浏览器 · 拇指滚轮切换标签页")};
+    if (base == QStringLiteral("code"))
+        return {QStringLiteral("Visual Studio Code"), QStringLiteral("代码编辑器 · 标签页与导航")};
+    if (base == QStringLiteral("wps") || base == QStringLiteral("ksolaunch"))
+        return {QStringLiteral("WPS Office"), QStringLiteral("办公文档 · 横向滚动与缩放")};
+    if (base == QStringLiteral("wechat") || base == QStringLiteral("weixin"))
+        return {QStringLiteral("微信"), {}};
+    if (base == QStringLiteral("windowsterminal"))
+        return {QStringLiteral("Windows 终端"), {}};
+    if (base == QStringLiteral("explorer"))
+        return {QStringLiteral("文件资源管理器"), {}};
+    if (base == QStringLiteral("spotify"))
+        return {QStringLiteral("Spotify"), {}};
+    if (base == QStringLiteral("zoom"))
+        return {QStringLiteral("Zoom"), {}};
+    return {};
+}
+
+struct SectionMeta { QString title; QString note; };
+QMap<QString, SectionMeta> readSectionMeta(const QString& source) {
+    QMap<QString, SectionMeta> result;
+    QString current;
+    for (const auto& raw : source.split('\n')) {
+        const auto line = raw.trimmed();
+        if (line.startsWith('[') && line.endsWith(']')) {
+            const auto name = line.mid(1, line.size() - 2).trimmed().toLower();
+            if (name == QStringLiteral("global") || name == QStringLiteral("hotkeys") ||
+                name == QStringLiteral("ring") || name.startsWith(QStringLiteral("ring/"))) {
+                current.clear();
+            } else {
+                current = name;
+            }
+            continue;
+        }
+        if (current.isEmpty() || !line.startsWith('#')) continue;
+        const auto body = line.mid(1).trimmed();
+        const int eq = body.indexOf('=');
+        if (eq <= 0) continue;
+        const auto k = body.left(eq).trimmed().toLower();
+        const auto v = sanitizeSingleLine(body.mid(eq + 1));
+        if (k == QStringLiteral("title") && !v.isEmpty()) result[current].title = v;
+        else if (k == QStringLiteral("note") && !v.isEmpty()) result[current].note = v;
+    }
+    return result;
+}
+
+QString setSectionMeta(const QString& source, const QString& section, const QString& title, const QString& note) {
+    const auto cleanTitle = sanitizeSingleLine(title);
+    const auto cleanNote = sanitizeSingleLine(note);
+    auto lines = source.split('\n');
+    int headerIdx = -1;
+    int endIdx = static_cast<int>(lines.size());
+    for (int i = 0; i < lines.size(); ++i) {
+        const auto trimmed = lines[i].trimmed();
+        if (!trimmed.startsWith('[')) continue;
+        if (headerIdx >= 0) { endIdx = i; break; }
+        if (trimmed.compare('[' + section + ']', Qt::CaseInsensitive) == 0) headerIdx = i;
+    }
+    if (headerIdx < 0) {
+        while (!lines.isEmpty() && lines.back().trimmed().isEmpty()) lines.removeLast();
+        lines.append('[' + section + ']');
+        headerIdx = static_cast<int>(lines.size()) - 1;
+        endIdx = static_cast<int>(lines.size());
+    }
+    for (int i = endIdx - 1; i > headerIdx; --i) {
+        const auto trimmed = lines[i].trimmed();
+        if (!trimmed.startsWith('#')) continue;
+        const auto body = trimmed.mid(1).trimmed();
+        const int eq = body.indexOf('=');
+        if (eq <= 0) continue;
+        const auto k = body.left(eq).trimmed().toLower();
+        if (k == QStringLiteral("title") || k == QStringLiteral("note")) lines.removeAt(i);
+    }
+    int insertAt = headerIdx + 1;
+    if (!cleanTitle.isEmpty()) {
+        lines.insert(insertAt++, QStringLiteral("# title = ") + cleanTitle);
+    }
+    if (!cleanNote.isEmpty()) {
+        lines.insert(insertAt++, QStringLiteral("# note = ") + cleanNote);
     }
     return lines.join('\n');
 }
@@ -838,15 +998,96 @@ protected:
     }
 };
 
+class AppPickerDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        const QString remark = index.data(Qt::UserRole + 1).toString().trimmed();
+        return {option.rect.width() > 0 ? option.rect.width() : 280, remark.isEmpty() ? 48 : 58};
+    }
+    void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        const bool selected = option.state & QStyle::State_Selected;
+        const bool hover = option.state & QStyle::State_MouseOver;
+        const QRectF bg = QRectF(option.rect).adjusted(2, 2, -2, -2);
+        if (selected) {
+            p->setBrush(QColor("#153834"));
+            p->setPen(Qt::NoPen);
+            p->drawRoundedRect(bg, 8, 8);
+        } else if (hover) {
+            p->setBrush(QColor("#1c1c1c"));
+            p->setPen(Qt::NoPen);
+            p->drawRoundedRect(bg, 8, 8);
+        }
+        const QRect r = option.rect.adjusted(10, 0, -10, 0);
+        const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
+        const QRect iconRect(r.left(), r.top() + (r.height() - 28) / 2, 28, 28);
+        if (!icon.isNull()) icon.paint(p, iconRect);
+
+        const QString badge = index.data(Qt::UserRole + 2).toString().trimmed();
+        int rightEdge = r.right();
+        if (!badge.isEmpty()) {
+            QFont bf = option.font;
+            bf.setPixelSize(11);
+            bf.setWeight(QFont::DemiBold);
+            const QFontMetrics bfm(bf);
+            const int bw = bfm.horizontalAdvance(badge) + 12;
+            const QRectF pill(r.right() - bw, r.top() + (r.height() - 20) / 2.0, bw, 20);
+            p->setPen(Qt::NoPen);
+            p->setBrush(badge == QStringLiteral("已添加") ? QColor(0, 234, 208, 36) : QColor("#242424"));
+            p->drawRoundedRect(pill, 4, 4);
+            p->setFont(bf);
+            p->setPen(badge == QStringLiteral("已添加") ? QColor("#00ead0") : QColor("#8e8e8e"));
+            p->drawText(pill, Qt::AlignCenter, badge);
+            rightEdge = int(pill.left()) - 8;
+        }
+
+        const int textLeft = iconRect.right() + 12;
+        const int textWidth = std::max(0, rightEdge - textLeft);
+        const QString name = index.data(Qt::DisplayRole).toString();
+        const QString remark = index.data(Qt::UserRole + 1).toString().trimmed();
+
+        QFont nf = option.font;
+        nf.setPixelSize(14);
+        nf.setWeight(QFont::Bold);
+        p->setFont(nf);
+        p->setPen(selected ? QColor("#38ead6") : QColor("#f2f2f2"));
+        const QFontMetrics nfm(nf);
+        if (remark.isEmpty()) {
+            p->drawText(QRect(textLeft, r.top(), textWidth, r.height()),
+                        Qt::AlignVCenter | Qt::AlignLeft,
+                        nfm.elidedText(name, Qt::ElideRight, textWidth));
+        } else {
+            p->drawText(QRect(textLeft, r.top() + 9, textWidth, 20),
+                        Qt::AlignVCenter | Qt::AlignLeft,
+                        nfm.elidedText(name, Qt::ElideRight, textWidth));
+            QFont rf = option.font;
+            rf.setPixelSize(12);
+            rf.setWeight(QFont::Normal);
+            p->setFont(rf);
+            p->setPen(QColor("#9a9a9a"));
+            const QFontMetrics rfm(rf);
+            p->drawText(QRect(textLeft, r.top() + 31, textWidth, 18),
+                        Qt::AlignVCenter | Qt::AlignLeft,
+                        rfm.elidedText(remark, Qt::ElideRight, textWidth));
+        }
+        p->restore();
+    }
+};
+
 class Window : public QMainWindow {
-#ifdef Q_OS_LINUX
 public:
     bool enableTray(bool forceCloseToTray = false) {
+#ifdef Q_OS_WIN
+        startOnLogin_ = forceCloseToTray;
+#else
         if (forceCloseToTray) prefs_.close_to_tray = true;
         if (closeToTrayToggle_) {
             const QSignalBlocker block(closeToTrayToggle_);
             closeToTrayToggle_->setChecked(prefs_.close_to_tray);
         }
+#endif
         if (!QSystemTrayIcon::isSystemTrayAvailable()) return false;
         if (!tray_) {
             const auto icon = windowIcon().isNull() ? QIcon(QStringLiteral(":/assets/project.png")) : windowIcon();
@@ -887,6 +1128,7 @@ public:
         return true;
     }
 
+#ifdef Q_OS_LINUX
     bool hudNotificationsEnabled() const { return prefs_.hud_notifications; }
     bool closeToTrayEnabled() const { return prefs_.close_to_tray; }
     QString logLevel() const { return QString::fromStdString(prefs_.log_level); }
@@ -919,9 +1161,14 @@ public:
         saveLinuxPrefs();
     }
 
+#endif
 protected:
     void closeEvent(QCloseEvent* event) override {
+#ifdef Q_OS_WIN
+        if (tray_ && tray_->isVisible() &&
+#else
         if (prefs_.close_to_tray && tray_ && tray_->isVisible() &&
+#endif
             QSystemTrayIcon::isSystemTrayAvailable() && !qApp->isSavingSession()) {
             hide();
             event->ignore();
@@ -929,7 +1176,6 @@ protected:
         }
         QMainWindow::closeEvent(event);
     }
-#endif
 public:
     explicit Window(QString config, bool runtime = true, bool refreshOnOpen = true)
         : config_(std::move(config)), runtime_(runtime) {
@@ -1004,20 +1250,8 @@ public:
         device_ = new QLabel(QStringLiteral("设备未连接"), leftShell);
         profile_ = new ChoiceBox(leftShell); profile_->setObjectName(QStringLiteral("profile"));
         profile_->addItem(QStringLiteral("全局设置"), QStringLiteral("global"));profile_->hide();
-        profileEditor_=new QWidget(leftShell);
-        profileEditor_->setObjectName(QStringLiteral("profileEditor"));
-        profileEditor_->setStyleSheet("QWidget#profileEditor{background:#101010;border:1px solid #2e2e2e;border-radius:8px;}QWidget#profileEditor QLineEdit{background:#1c1c1c;border:1px solid #444;border-radius:5px;padding:7px 12px;}QWidget#profileEditor QLineEdit:focus{border-color:#00ead0;}");
-        auto* profiles=new QHBoxLayout(profileEditor_);
-        profiles->setContentsMargins(14,10,14,10);profiles->setSpacing(10);
-        profiles->addStretch();
-        profileName_ = new QLineEdit(profileEditor_); profileName_->setObjectName(QStringLiteral("profileName"));
-        profileName_->setPlaceholderText(QStringLiteral("应用名称，例如 firefox"));profileName_->setMaximumWidth(340);
-        profiles->addWidget(profileName_);
-        auto* addProfile = new QPushButton(QStringLiteral("添加应用"), profileEditor_);
-        addProfile->setObjectName(QStringLiteral("addProfile"));
-        addProfile->setStyleSheet("QPushButton{background:#00ead0;color:#000000;border:0;border-radius:5px;padding:8px 18px;font-weight:600;}QPushButton:hover{background:#03dbc3;}");
-        profiles->addWidget(addProfile);
-        leftLayout->addWidget(profileEditor_);profileEditor_->hide();
+        addAppDrawer_ = buildAddAppDrawer();
+        rightDrawerStack_->addWidget(addAppDrawer_);
         auto* body=new QHBoxLayout;body->setSpacing(12);leftLayout->addLayout(body,1);
         auto* navigationWidget=new QWidget;navigation_=navigationWidget;
         navigationWidget->setSizePolicy(QSizePolicy::Fixed,QSizePolicy::Preferred);
@@ -1442,7 +1676,7 @@ public:
             } catch (...) {}
 #elif defined(Q_OS_WIN)
             const QSettings runKey(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"), QSettings::NativeFormat);
-            autostartToggle_->setChecked(runKey.contains(QStringLiteral("LogiNative")));
+            autostartToggle_->setChecked(runKey.contains(QStringLiteral("LogiOptionsOpen")));
 #endif
         }
         bodyLayout->addWidget(autostartToggle_);
@@ -1463,10 +1697,10 @@ public:
 #elif defined(Q_OS_WIN)
             QSettings runKey(QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"), QSettings::NativeFormat);
             if (checked) {
-                const QString cmd = QStringLiteral("\"%1/logi-native.exe\" --tray").arg(QCoreApplication::applicationDirPath());
-                runKey.setValue(QStringLiteral("LogiNative"), cmd);
+                const QString cmd = QStringLiteral("\"%1\" --tray").arg(QDir::toNativeSeparators(QCoreApplication::applicationFilePath()));
+                runKey.setValue(QStringLiteral("LogiOptionsOpen"), cmd);
             } else {
-                runKey.remove(QStringLiteral("LogiNative"));
+                runKey.remove(QStringLiteral("LogiOptionsOpen"));
             }
             message(checked ? QStringLiteral("已开启开机自动启动（托盘模式）。")
                             : QStringLiteral("已关闭开机自动启动。"));
@@ -1678,6 +1912,7 @@ public:
         connect(tabs,&QTabWidget::currentChanged,this,[this,navGroup,navigationWidget,heading,home,smart,ring,refresh,settingsShortcut,addDevice,homeDiv1,homeDiv2](int index){
             smartTools_->setVisible(index==2 && smartStack_->currentIndex()==0);
             if(auto* button=navGroup->button(index))button->setChecked(true);
+            addAppDrawerOpen_=false;
             const bool editing=(index==0 && pointerCanvas_->selectedIndex()>=0)||(index==1 && buttonCanvas_->selectedIndex()>=0);
             if(!editing && rightDrawerHost_)rightDrawerHost_->hide();
             if(titleBar_)titleBar_->setVisible(!editing);
@@ -1687,7 +1922,7 @@ public:
             heading->setVisible(!editing);home->setVisible(index!=8);smart->setVisible(index==8);ring->setVisible(index==8);addDevice->setVisible(index==8);refresh->setVisible(false);settingsShortcut->setVisible(index==8);
             homeDiv1->setVisible(index==8);homeDiv2->setVisible(index==8);
             headerInset_->setFixedWidth(0);
-            profileEditor_->hide();rebuildProfiles();
+            rebuildProfiles();
         });
         connect(smart,&QPushButton::clicked,this,[this,tabs]{tabs->setCurrentIndex(2);showSmartLibrary();});
         connect(ring,&QPushButton::clicked,this,[tabs]{tabs->setCurrentIndex(3);});
@@ -1700,7 +1935,14 @@ public:
         });
         tabs->setCurrentIndex(8);
         auto* footer = new QHBoxLayout;
-        battery_=new BatteryBadge(leftShell);battery_->setObjectName("battery");footer->addWidget(battery_);footer->addStretch();
+        battery_=new BatteryBadge(leftShell);battery_->setObjectName("battery");footer->addWidget(battery_);
+        footer->addSpacing(12);
+        status_ = new QLabel(leftShell);
+        status_->setObjectName(QStringLiteral("statusMessage"));
+        status_->setWordWrap(false);
+        status_->hide();
+        footer->addWidget(status_);
+        footer->addStretch();
         auto* homeBattery=new BatteryBadge(homePage);
         homeBattery->setObjectName("homeBattery");
         homeLayout->addWidget(homeBattery,2,1,Qt::AlignHCenter);
@@ -1710,11 +1952,6 @@ public:
         });
         footer->addWidget(new QSizeGrip(central),0,Qt::AlignBottom);
         leftLayout->addLayout(footer);
-        status_ = new QLabel(leftShell);
-        status_->setObjectName(QStringLiteral("statusMessage"));
-        status_->setWordWrap(true);
-        status_->setMinimumHeight(24);
-        leftLayout->addWidget(status_);
         setCentralWidget(central);
         connect(profile_, &QComboBox::currentIndexChanged, this, [this] {
             if (loading_) return;
@@ -1722,20 +1959,6 @@ public:
 #ifdef Q_OS_LINUX
             notifyHud(QStringLiteral("配置文件已切换"), profile_->currentText());
 #endif
-        });
-        connect(addProfile, &QPushButton::clicked, this, [this] {
-            const auto rawName = profileName_->text().trimmed().toLower();
-            if (rawName.isEmpty() || rawName.contains('[') || rawName.contains(']') || rawName.contains('\n') ||
-                rawName == QStringLiteral("hotkeys") || rawName == QStringLiteral("ring") || rawName.startsWith(QStringLiteral("ring/"))) {
-                message(QStringLiteral("请输入应用程序名称或 WM_CLASS。"), true); return;
-            }
-            const auto name=loo_ui::platform::profileName(rawName);
-            int index = profile_->findData(name);
-            if (index < 0) {
-                draft_ += QStringLiteral("\n[") + name + QStringLiteral("]\n");
-                const QSignalBlocker block(profile_); profile_->addItem(name, name); index = profile_->count() - 1;
-            }
-            profile_->setCurrentIndex(index); profileName_->clear();profileEditor_->hide(); setEditors(draft_); scheduleSave();
         });
         setStyleSheet(QStringLiteral(
             "QMainWindow,QWidget{background:#191919;color:#fbfbfb;font-size:15px;}"
@@ -2000,11 +2223,624 @@ private:
         auto* heading=new QLabel(title);heading->setStyleSheet("font-size:30px;font-weight:600;");layout->addWidget(heading);
         auto* description=new QLabel(detail);description->setWordWrap(true);layout->addWidget(description);layout->addStretch();return page;
     }
+    static bool isValidProfileKey(const QString& raw) {
+        const auto trimmed = raw.trimmed().toLower();
+        return !trimmed.isEmpty() && trimmed != QStringLiteral("global") &&
+            !trimmed.contains('[') && !trimmed.contains(']') && !trimmed.contains('\n') &&
+            trimmed != QStringLiteral("hotkeys") && trimmed != QStringLiteral("ring") &&
+            !trimmed.startsWith(QStringLiteral("ring/"));
+    }
+    QString effectiveTitle(const QString& key) const {
+        const auto saved = savedAppTitles_.value(key);
+        if (!saved.isEmpty()) return saved;
+        const auto discovered = discoveredAppTitles_.value(key);
+        if (!discovered.isEmpty()) return discovered;
+        const auto curated = curatedAppInfo(key);
+        if (!curated.title.isEmpty()) return curated.title;
+        return titleCaseBaseName(key);
+    }
+    QString effectiveRemark(const QString& key) const {
+        const auto saved = savedAppRemarks_.value(key);
+        if (!saved.isEmpty()) return saved;
+        const auto discovered = discoveredAppRemarks_.value(key);
+        if (!discovered.isEmpty()) return discovered;
+        return curatedAppInfo(key).remark;
+    }
+    void registerDiscoveredApp(QMap<QString, loo_ui::platform::DiscoveredApp>& apps,
+                               const QString& rawKey,
+                               const QString& nameCandidate,
+                               const QString& remarkCandidate,
+                               const QString& path,
+                               bool running,
+                               bool isFriendlyName) {
+        if (!isValidProfileKey(rawKey)) return;
+        const auto key = loo_ui::platform::profileName(rawKey);
+        if (!isValidProfileKey(key)) return;
+        const auto curated = curatedAppInfo(key);
+        QString resolvedName = sanitizeSingleLine(nameCandidate);
+        if (resolvedName.isEmpty()) {
+            resolvedName = !curated.title.isEmpty() ? curated.title : titleCaseBaseName(key);
+        }
+        QString resolvedRemark = sanitizeSingleLine(remarkCandidate);
+        if (!isUsefulRemark(resolvedRemark, resolvedName)) resolvedRemark.clear();
+
+        auto it = apps.find(key);
+        if (it == apps.end()) {
+            loo_ui::platform::DiscoveredApp entry;
+            entry.profileKey = key;
+            entry.exePath = path;
+            entry.name = resolvedName;
+            entry.remark = resolvedRemark;
+            entry.running = running;
+            apps.insert(key, entry);
+            return;
+        }
+        if (running) it->running = true;
+        if (it->exePath.isEmpty() && !path.isEmpty()) it->exePath = path;
+        const bool oldLooksRaw = it->name.compare(key, Qt::CaseInsensitive) == 0 ||
+            it->name.compare(QFileInfo(key).completeBaseName(), Qt::CaseInsensitive) == 0;
+        if (isFriendlyName && !resolvedName.isEmpty() && (oldLooksRaw || it->name.isEmpty())) {
+            it->name = resolvedName;
+        } else if (oldLooksRaw && !resolvedName.isEmpty() &&
+                   resolvedName.compare(key, Qt::CaseInsensitive) != 0) {
+            it->name = resolvedName;
+        }
+        if (it->remark.isEmpty() && isUsefulRemark(resolvedRemark, it->name)) {
+            it->remark = resolvedRemark;
+        }
+    }
+    void resolveWindowsExeMeta(const QString& exePath, const QString& fallbackName,
+                               QString& outName, QString& outRemark, bool& outFriendly) {
+        const QFileInfo info(exePath);
+        const auto curated = curatedAppInfo(info.fileName());
+        const auto meta = loo_ui::platform::executableMetadata(exePath);
+        if (!fallbackName.isEmpty()) {
+            outName = sanitizeSingleLine(fallbackName);
+            outFriendly = true;
+        } else if (!curated.title.isEmpty()) {
+            outName = curated.title;
+            outFriendly = true;
+        } else if (!meta.productName.isEmpty()) {
+            outName = sanitizeSingleLine(meta.productName);
+            outFriendly = true;
+        } else if (!meta.fileDescription.isEmpty()) {
+            outName = sanitizeSingleLine(meta.fileDescription);
+            outFriendly = true;
+        } else {
+            outName = titleCaseBaseName(info.fileName());
+            outFriendly = false;
+        }
+        if (isUsefulRemark(meta.comments, outName)) outRemark = sanitizeSingleLine(meta.comments);
+        else if (isUsefulRemark(meta.fileDescription, outName)) outRemark = sanitizeSingleLine(meta.fileDescription);
+        else if (isUsefulRemark(curated.remark, outName)) outRemark = curated.remark;
+        else outRemark.clear();
+    }
+    void scanInstalledApps() {
+        QMap<QString, loo_ui::platform::DiscoveredApp> apps;
+        const auto running = loo_ui::platform::runningApplicationPaths();
+        for (const auto& exePath : running) {
+            const QFileInfo info(exePath);
+            QString name, remark;
+            bool friendly = false;
+#ifdef Q_OS_WIN
+            resolveWindowsExeMeta(exePath, {}, name, remark, friendly);
+#else
+            name = titleCaseBaseName(info.fileName());
+#endif
+            registerDiscoveredApp(apps, info.fileName(), name, remark, exePath, true, friendly);
+        }
+        if (!appsScanned_) {
+            appsScanned_ = true;
+#ifdef Q_OS_WIN
+            const auto shouldSkipShortcut = [](const QString& baseName) {
+                const auto low = baseName.toLower();
+                return low.startsWith(QStringLiteral("unins")) ||
+                    low.startsWith(QStringLiteral("uninstall")) ||
+                    low.startsWith(QStringLiteral("setup")) ||
+                    low.contains(QStringLiteral("卸载")) ||
+                    low.contains(QStringLiteral("帮助")) ||
+                    low.contains(QStringLiteral("readme")) ||
+                    low.contains(QStringLiteral("manual"));
+            };
+            const auto isHelperExe = [](const QString& fileName) {
+                static const QSet<QString> helpers{
+                    QStringLiteral("loo.exe"),
+                    QStringLiteral("logi-native.exe"),
+                    QStringLiteral("logi-cli.exe"),
+                    QStringLiteral("textinputhost.exe"),
+                    QStringLiteral("applicationframehost.exe"),
+                    QStringLiteral("shellexperiencehost.exe"),
+                    QStringLiteral("searchhost.exe"),
+                    QStringLiteral("startmenuexperiencehost.exe"),
+                    QStringLiteral("lockapp.exe"),
+                };
+                return helpers.contains(fileName.toLower());
+            };
+            int scanned = 0;
+            std::function<void(const QString&, int)> walkShortcuts = [&](const QString& dirPath, int depth) {
+                if (depth > 2 || scanned >= 150) return;
+                const QDir dir(dirPath);
+                if (!dir.exists()) return;
+                for (const auto& info : dir.entryInfoList(QStringList{QStringLiteral("*.lnk")}, QDir::Files | QDir::Readable)) {
+                    if (scanned >= 150) return;
+                    ++scanned;
+                    const auto base = info.completeBaseName().trimmed();
+                    if (base.isEmpty() || shouldSkipShortcut(base)) continue;
+                    const auto target = info.symLinkTarget();
+                    if (target.isEmpty()) continue;
+                    const QFileInfo tInfo(target);
+                    if (!tInfo.exists() || tInfo.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) != 0) continue;
+                    if (isHelperExe(tInfo.fileName())) continue;
+                    QString name, remark;
+                    bool friendly = true;
+                    resolveWindowsExeMeta(QDir::cleanPath(target), base, name, remark, friendly);
+                    registerDiscoveredApp(apps, tInfo.fileName(), name, remark, QDir::cleanPath(target), false, friendly);
+                }
+                if (depth < 2) {
+                    for (const auto& sub : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable)) {
+                        if (scanned >= 150) return;
+                        walkShortcuts(sub.absoluteFilePath(), depth + 1);
+                    }
+                }
+            };
+            for (const auto& root : {
+                     qEnvironmentVariable("ProgramData") + QStringLiteral("/Microsoft/Windows/Start Menu/Programs"),
+                     qEnvironmentVariable("APPDATA") + QStringLiteral("/Microsoft/Windows/Start Menu/Programs")}) {
+                if (QDir(root).exists()) walkShortcuts(root, 0);
+            }
+            struct PopularWinApp { const char* title; const char* exe; QStringList fallbacks; };
+            const QString pf = qEnvironmentVariable("ProgramFiles");
+            const QString pf86 = qEnvironmentVariable("ProgramFiles(x86)");
+            const QString local = qEnvironmentVariable("LOCALAPPDATA");
+            const QString winDir = qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows"));
+            const QList<PopularWinApp> popular{
+                {"Google Chrome", "chrome.exe", {pf + "/Google/Chrome/Application/chrome.exe", pf86 + "/Google/Chrome/Application/chrome.exe", local + "/Google/Chrome/Application/chrome.exe"}},
+                {"Microsoft Edge", "msedge.exe", {pf86 + "/Microsoft/Edge/Application/msedge.exe", pf + "/Microsoft/Edge/Application/msedge.exe"}},
+                {"Mozilla Firefox", "firefox.exe", {pf + "/Mozilla Firefox/firefox.exe", pf86 + "/Mozilla Firefox/firefox.exe"}},
+                {"Visual Studio Code", "code.exe", {local + "/Programs/Microsoft VS Code/Code.exe", pf + "/Microsoft VS Code/Code.exe"}},
+                {"WPS Office", "ksolaunch.exe", {local + "/Kingsoft/WPS Office/ksolaunch.exe", pf86 + "/Kingsoft/WPS Office/ksolaunch.exe"}},
+                {"微信", "WeChat.exe", {pf + "/Tencent/WeChat/WeChat.exe", pf86 + "/Tencent/WeChat/WeChat.exe"}},
+                {"微信", "Weixin.exe", {pf + "/Tencent/Weixin/Weixin.exe", pf86 + "/Tencent/Weixin/Weixin.exe"}},
+                {"Windows 终端", "WindowsTerminal.exe", {local + "/Microsoft/WindowsApps/WindowsTerminal.exe"}},
+                {"文件资源管理器", "explorer.exe", {winDir + "/explorer.exe"}},
+                {"Spotify", "Spotify.exe", {qEnvironmentVariable("APPDATA") + "/Spotify/Spotify.exe", local + "/Microsoft/WindowsApps/Spotify.exe"}},
+                {"Zoom", "Zoom.exe", {qEnvironmentVariable("APPDATA") + "/Zoom/bin/Zoom.exe", pf + "/Zoom/bin/Zoom.exe"}},
+            };
+            for (const auto& item : popular) {
+                const auto exe = QString::fromLatin1(item.exe);
+                QString path = loo_ui::platform::registeredAppPath(exe);
+                if (path.isEmpty()) path = QStandardPaths::findExecutable(exe);
+                if (path.isEmpty()) {
+                    for (const auto& candidate : item.fallbacks) {
+                        if (!candidate.isEmpty() && QFileInfo::exists(candidate)) { path = QDir::cleanPath(candidate); break; }
+                    }
+                }
+                if (!path.isEmpty()) {
+                    QString name, remark;
+                    bool friendly = true;
+                    resolveWindowsExeMeta(path, QString::fromUtf8(item.title), name, remark, friendly);
+                    registerDiscoveredApp(apps, exe, name, remark, path, false, friendly);
+                }
+            }
+#else
+            int scanned = 0;
+            for (const auto& dirPath : QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation)) {
+                if (scanned >= 150) break;
+                const QDir dir(dirPath);
+                if (!dir.exists()) continue;
+                for (const auto& info : dir.entryInfoList(QStringList{QStringLiteral("*.desktop")}, QDir::Files | QDir::Readable)) {
+                    if (scanned >= 150) break;
+                    ++scanned;
+                    const auto content = readFile(info.absoluteFilePath());
+                    bool inEntry = false, hidden = false;
+                    QString name, nameZh, comment, commentZh, generic, genericZh, icon, wmClass, exec;
+                    for (const auto& rawLine : content.split('\n')) {
+                        const auto line = rawLine.trimmed();
+                        if (line.startsWith('[')) { inEntry = (line == QStringLiteral("[Desktop Entry]")); continue; }
+                        if (!inEntry || line.startsWith('#')) continue;
+                        const int eq = line.indexOf('=');
+                        if (eq <= 0) continue;
+                        const auto k = line.left(eq).trimmed();
+                        const auto v = line.mid(eq + 1).trimmed();
+                        if (k == QStringLiteral("NoDisplay") || k == QStringLiteral("Hidden")) {
+                            if (v.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0) hidden = true;
+                        } else if (k == QStringLiteral("Name[zh_CN]")) nameZh = v;
+                        else if (k == QStringLiteral("Name")) name = v;
+                        else if (k == QStringLiteral("Comment[zh_CN]")) commentZh = v;
+                        else if (k == QStringLiteral("Comment")) comment = v;
+                        else if (k == QStringLiteral("GenericName[zh_CN]")) genericZh = v;
+                        else if (k == QStringLiteral("GenericName")) generic = v;
+                        else if (k == QStringLiteral("Icon")) icon = v;
+                        else if (k == QStringLiteral("StartupWMClass")) wmClass = v;
+                        else if (k == QStringLiteral("Exec")) exec = v;
+                    }
+                    if (hidden) continue;
+                    QString key = wmClass.trimmed();
+                    if (key.isEmpty() && !exec.isEmpty()) {
+                        auto token = exec.trimmed();
+                        if (token.startsWith('"')) {
+                            const int end = token.indexOf('"', 1);
+                            token = end > 1 ? token.mid(1, end - 1) : token.mid(1);
+                        } else {
+                            token = token.section(' ', 0, 0);
+                        }
+                        token.replace('\\', '/');
+                        key = QFileInfo(token).completeBaseName();
+                    }
+                    const QString display = !nameZh.isEmpty() ? nameZh : !name.isEmpty() ? name : titleCaseBaseName(key);
+                    QString remark;
+                    for (const auto& candidate : {commentZh, comment, genericZh, generic}) {
+                        if (isUsefulRemark(candidate, display)) { remark = sanitizeSingleLine(candidate); break; }
+                    }
+                    if (remark.isEmpty()) remark = curatedAppInfo(key).remark;
+                    if (!key.isEmpty()) registerDiscoveredApp(apps, key, display, remark, icon, false, true);
+                }
+            }
+#endif
+        }
+        // Cache previously discovered entries across re-opens, keeping running status upgraded.
+        for (auto it = discoveredAppTitles_.cbegin(); it != discoveredAppTitles_.cend(); ++it) {
+            const auto path = discoveredAppPaths_.value(it.key());
+            registerDiscoveredApp(apps, it.key(), it.value(), discoveredAppRemarks_.value(it.key()), path, false, true);
+        }
+        // Guaranteed fallback catalog so minimal CI environments still expose common browsers/editors.
+        for (const auto& key : QStringList{QStringLiteral("firefox"), QStringLiteral("chrome"), QStringLiteral("msedge"), QStringLiteral("code"), QStringLiteral("wps")}) {
+            const auto norm = loo_ui::platform::profileName(key);
+            const auto curated = curatedAppInfo(key);
+            if (!apps.contains(norm)) registerDiscoveredApp(apps, norm, curated.title, curated.remark, {}, false, true);
+        }
+        discoveredAppPaths_.clear();
+        discoveredAppTitles_.clear();
+        discoveredAppRemarks_.clear();
+        for (auto it = apps.cbegin(); it != apps.cend(); ++it) {
+            discoveredAppTitles_.insert(it.key(), it->name);
+            if (!it->remark.isEmpty()) discoveredAppRemarks_.insert(it.key(), it->remark);
+            if (!it->exePath.isEmpty()) discoveredAppPaths_.insert(it.key(), it->exePath);
+        }
+        cachedApps_ = apps.values();
+        std::ranges::sort(cachedApps_, [](const loo_ui::platform::DiscoveredApp& a, const loo_ui::platform::DiscoveredApp& b) {
+            if (a.running != b.running) return a.running && !b.running;
+            const bool aHasPath = !a.exePath.isEmpty();
+            const bool bHasPath = !b.exePath.isEmpty();
+            if (aHasPath != bHasPath) return aHasPath && !bHasPath;
+            return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+        });
+    }
+    void populateAppPicker() {
+        if (!appPickerList_) return;
+        scanInstalledApps();
+        appPickerList_->clear();
+        for (const auto& app : cachedApps_) {
+            const bool added = profile_->findData(app.profileKey) >= 0;
+            const QString displayName = effectiveTitle(app.profileKey);
+            const QString displayRemark = effectiveRemark(app.profileKey);
+            const QString badge = added ? QStringLiteral("已添加") : (app.running ? QStringLiteral("正在运行") : QString{});
+            auto* item = new QListWidgetItem(applicationIcon(app.profileKey, app.exePath), displayName, appPickerList_);
+            item->setData(Qt::UserRole, app.profileKey);
+            item->setData(Qt::UserRole + 1, displayRemark);
+            item->setData(Qt::UserRole + 2, badge);
+            item->setToolTip(displayRemark.isEmpty() ? displayName : (displayName + QStringLiteral("\n") + displayRemark));
+        }
+        filterAppPicker(profileName_ ? profileName_->text() : QString{});
+    }
+    void filterAppPicker(const QString& query) {
+        if (!appPickerList_) return;
+        const auto q = query.trimmed();
+        int firstVisible = -1;
+        for (int i = 0; i < appPickerList_->count(); ++i) {
+            auto* item = appPickerList_->item(i);
+            const auto key = item->data(Qt::UserRole).toString();
+            const auto name = item->data(Qt::DisplayRole).toString();
+            const auto remark = item->data(Qt::UserRole + 1).toString();
+            const bool match = q.isEmpty() ||
+                name.contains(q, Qt::CaseInsensitive) ||
+                remark.contains(q, Qt::CaseInsensitive) ||
+                key.contains(q, Qt::CaseInsensitive);
+            item->setHidden(!match);
+            if (match && firstVisible < 0) firstVisible = i;
+        }
+        appPickerList_->setCurrentRow(firstVisible);
+    }
+    void commitProfile(const QString& rawKey, const QString& explicitTitle = {}, const QString& explicitNote = {}) {
+        if (!isValidProfileKey(rawKey)) return;
+        const auto name = loo_ui::platform::profileName(rawKey);
+        if (!isValidProfileKey(name)) return;
+        const QString title = sanitizeSingleLine(!explicitTitle.isEmpty() ? explicitTitle : effectiveTitle(name));
+        QString note;
+        if (profileNote_ && !profileNote_->text().trimmed().isEmpty()) {
+            note = sanitizeSingleLine(profileNote_->text());
+        } else if (!explicitNote.isEmpty()) {
+            note = sanitizeSingleLine(explicitNote);
+        } else {
+            note = sanitizeSingleLine(effectiveRemark(name));
+        }
+        draft_ = setSectionMeta(draft_, name, title, note);
+        savedAppTitles_.insert(name, title);
+        if (!note.isEmpty()) savedAppRemarks_.insert(name, note);
+        else savedAppRemarks_.remove(name);
+        int index = profile_->findData(name);
+        if (index < 0) {
+            const QSignalBlocker block(profile_);
+            profile_->addItem(title, name);
+            index = profile_->count() - 1;
+        } else {
+            profile_->setItemText(index, title);
+        }
+        profile_->setCurrentIndex(index);
+        if (profileName_) profileName_->clear();
+        if (profileNote_) { const QSignalBlocker b(profileNote_); profileNote_->clear(); }
+        closeAddAppDrawer();
+        if (pages_ && pages_->currentIndex() == 0) pages_->setCurrentIndex(1);
+        setEditors(draft_);
+        scheduleSave(true);
+    }
+    void openEditProfileMetaDialog(int index, const QString& key) {
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("编辑名称与备注"));
+        dialog.setMinimumWidth(360);
+        dialog.setStyleSheet(QStringLiteral(
+            "QDialog{background:#141414;color:#fbfbfb;}"
+            "QLabel{background:transparent;color:#d0d0d0;font-size:13px;}"
+            "QLineEdit{background:#1c1c1c;border:1px solid #3a3a3a;border-radius:6px;padding:8px 10px;color:#fbfbfb;font-size:14px;}"
+            "QLineEdit:focus{border-color:#00ead0;}"));
+        auto* layout = new QVBoxLayout(&dialog);
+        layout->setContentsMargins(20, 18, 20, 18);
+        layout->setSpacing(10);
+        layout->addWidget(new QLabel(QStringLiteral("名称"), &dialog));
+        auto* titleEdit = new QLineEdit(effectiveTitle(key), &dialog);
+        titleEdit->setPlaceholderText(titleCaseBaseName(key));
+        layout->addWidget(titleEdit);
+        layout->addWidget(new QLabel(QStringLiteral("备注（可选）"), &dialog));
+        auto* noteEdit = new QLineEdit(effectiveRemark(key), &dialog);
+        noteEdit->setPlaceholderText(QStringLiteral("例如：网页浏览器 · 拇指滚轮切换标签页"));
+        layout->addWidget(noteEdit);
+        auto* buttons = new QHBoxLayout;
+        buttons->addStretch();
+        auto* cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+        cancel->setCursor(Qt::PointingHandCursor);
+        cancel->setStyleSheet(QStringLiteral("QPushButton{background:#242424;border:1px solid #3a3a3a;border-radius:6px;padding:7px 16px;color:#fbfbfb;}QPushButton:hover{border-color:#666;}"));
+        auto* save = new QPushButton(QStringLiteral("保存"), &dialog);
+        save->setCursor(Qt::PointingHandCursor);
+        save->setDefault(true);
+        save->setStyleSheet(QStringLiteral("QPushButton{background:#00ead0;border:0;border-radius:6px;padding:7px 18px;color:#000000;font-weight:600;}QPushButton:hover{background:#03dbc3;}"));
+        buttons->addWidget(cancel);
+        buttons->addWidget(save);
+        layout->addSpacing(4);
+        layout->addLayout(buttons);
+        connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+        connect(save, &QPushButton::clicked, &dialog, &QDialog::accept);
+        if (dialog.exec() != QDialog::Accepted) return;
+        const QString newTitle = sanitizeSingleLine(titleEdit->text()).isEmpty()
+            ? titleCaseBaseName(key)
+            : sanitizeSingleLine(titleEdit->text());
+        const QString newNote = sanitizeSingleLine(noteEdit->text());
+        draft_ = setSectionMeta(draft_, key, newTitle, newNote);
+        if (index >= 0 && index < profile_->count()) profile_->setItemText(index, newTitle);
+        setEditors(draft_);
+        scheduleSave(true);
+    }
+    void openAddAppDrawer() {
+        if (addAppDrawerOpen_) { closeAddAppDrawer(); return; }
+        if (pointerCanvas_) pointerCanvas_->setSelected(-1);
+        if (buttonCanvas_) buttonCanvas_->setSelected(-1);
+        populateAppPicker();
+        if (profileName_) profileName_->clear();
+        if (profileNote_) { const QSignalBlocker b(profileNote_); profileNote_->clear(); }
+        addAppDrawerOpen_ = true;
+        if (navigation_) navigation_->hide();
+        if (heading_) heading_->hide();
+        if (titleBar_) titleBar_->hide();
+        headerInset_->setFixedWidth(0);
+        rightDrawerStack_->setCurrentWidget(addAppDrawer_);
+        rightDrawerHost_->setFixedWidth(drawerWidth());
+        rightDrawerHost_->show();
+        Reveal::enter(rightDrawerHost_, {36, 0});
+        if (profileName_) profileName_->setFocus();
+    }
+    void closeAddAppDrawer() {
+        addAppDrawerOpen_ = false;
+        if (rightDrawerHost_) rightDrawerHost_->hide();
+        if (titleBar_) titleBar_->show();
+        if (navigation_ && pages_) {
+            const int idx = pages_->currentIndex();
+            navigation_->setVisible(idx != 8 && idx != 2 && idx != 3);
+        }
+        if (heading_) heading_->show();
+        if (headerInset_) headerInset_->setFixedWidth(0);
+    }
+    QWidget* buildAddAppDrawer() {
+        auto* drawer = new QWidget;
+        drawer->setObjectName(QStringLiteral("drawer"));
+        auto* outer = new QVBoxLayout(drawer);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->setSpacing(0);
+        auto* drawerHead = new QWidget(drawer);
+        drawerHead->setObjectName(QStringLiteral("drawerHead"));
+        drawerHead->setStyleSheet(QStringLiteral("QWidget#drawerHead{background:#141414;border-bottom:1px solid #242424;}"));
+        auto* top = new QHBoxLayout(drawerHead);
+        top->setContentsMargins(24, 18, 20, 16);
+        auto* title = new QLabel(QStringLiteral("添加应用程序"), drawerHead);
+        title->setStyleSheet(QStringLiteral("font-size:22px;font-weight:700;background:transparent;border:0;"));
+        top->addWidget(title);
+        top->addStretch();
+        auto* close = new QPushButton(drawerHead);
+        close->setIcon(glyph("close"));
+        close->setIconSize(QSize(24, 24));
+        close->setProperty("iconButton", true);
+        close->setObjectName(QStringLiteral("closeAddAppDrawer"));
+        close->setAccessibleName(QStringLiteral("关闭侧栏"));
+        close->setFixedSize(36, 36);
+        top->addWidget(close);
+        outer->addWidget(drawerHead);
+        connect(close, &QPushButton::clicked, this, [this] { closeAddAppDrawer(); });
+
+        auto* content = new QVBoxLayout;
+        content->setContentsMargins(24, 18, 24, 20);
+        content->setSpacing(12);
+        outer->addLayout(content, 1);
+
+        auto* subtitle = new QLabel(QStringLiteral("为特定应用程序定制专属按钮和滚轮操作。"), drawer);
+        subtitle->setWordWrap(true);
+        subtitle->setStyleSheet(QStringLiteral("font-size:13px;color:#b5b5b5;background:transparent;border:0;"));
+        content->addWidget(subtitle);
+
+        profileName_ = new QLineEdit(drawer);
+        profileName_->setObjectName(QStringLiteral("profileName"));
+        profileName_->setPlaceholderText(QStringLiteral("搜索应用程序"));
+        profileName_->setClearButtonEnabled(true);
+        profileName_->setStyleSheet(QStringLiteral(
+            "QLineEdit{background:#181818;border:1px solid #333333;border-radius:6px;padding:9px 12px;font-size:14px;color:#fbfbfb;}"
+            "QLineEdit:focus{border-color:#00ead0;}"));
+        content->addWidget(profileName_);
+
+        auto* section = new QLabel(QStringLiteral("已安装的应用程序"), drawer);
+        section->setStyleSheet(QStringLiteral("font-size:13px;font-weight:600;color:#9a9a9a;background:transparent;border:0;padding-top:4px;"));
+        content->addWidget(section);
+
+        appPickerList_ = new QListWidget(drawer);
+        appPickerList_->setObjectName(QStringLiteral("appPickerList"));
+        appPickerList_->setIconSize(QSize(28, 28));
+        appPickerList_->setFrameShape(QFrame::NoFrame);
+        appPickerList_->setMouseTracking(true);
+        appPickerList_->setItemDelegate(new AppPickerDelegate(appPickerList_));
+        appPickerList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        appPickerList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        appPickerList_->setStyleSheet(QStringLiteral(
+            "QListWidget{background:#000000;border:0;outline:0;}"
+            "QScrollBar:vertical{background:transparent;width:4px;margin:2px 0;}"
+            "QScrollBar::handle:vertical{background:#4a4a4a;border-radius:2px;min-height:32px;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}"));
+        content->addWidget(appPickerList_, 1);
+
+        profileNote_ = new QLineEdit(drawer);
+        profileNote_->setObjectName(QStringLiteral("profileNote"));
+        profileNote_->setPlaceholderText(QStringLiteral("备注（可选）"));
+        profileNote_->setClearButtonEnabled(true);
+        profileNote_->setStyleSheet(QStringLiteral(
+            "QLineEdit{background:#181818;border:1px solid #333333;border-radius:6px;padding:8px 12px;font-size:13px;color:#fbfbfb;}"
+            "QLineEdit:focus{border-color:#00ead0;}"));
+        content->addWidget(profileNote_);
+
+        auto* actions = new QHBoxLayout;
+        actions->setSpacing(10);
+        auto* browseOtherApp = new QPushButton(QStringLiteral("添加其他应用程序…"), drawer);
+        browseOtherApp->setObjectName(QStringLiteral("browseOtherApp"));
+        browseOtherApp->setCursor(Qt::PointingHandCursor);
+        browseOtherApp->setStyleSheet(QStringLiteral(
+            "QPushButton{background:#1d1d1d;border:1px solid #3a3a3a;border-radius:6px;padding:9px 14px;font-size:13px;color:#fbfbfb;}"
+            "QPushButton:hover{border-color:#00ead0;color:#00ead0;}"));
+        auto* addProfile = new QPushButton(QStringLiteral("添加"), drawer);
+        addProfile->setObjectName(QStringLiteral("addProfile"));
+        addProfile->setCursor(Qt::PointingHandCursor);
+        addProfile->setStyleSheet(QStringLiteral(
+            "QPushButton{background:#00ead0;color:#000000;border:0;border-radius:6px;padding:9px 22px;font-weight:600;font-size:13px;}"
+            "QPushButton:hover{background:#03dbc3;}"));
+        actions->addWidget(browseOtherApp, 1);
+        actions->addWidget(addProfile);
+        content->addLayout(actions);
+
+        connect(profileName_, &QLineEdit::textChanged, this, [this](const QString& text) { filterAppPicker(text); });
+        connect(profileName_, &QLineEdit::returnPressed, addProfile, &QPushButton::click);
+        connect(appPickerList_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* current, QListWidgetItem*) {
+            if (!profileNote_) return;
+            const QSignalBlocker block(profileNote_);
+            profileNote_->setText(current ? savedAppRemarks_.value(current->data(Qt::UserRole).toString()) : QString{});
+        });
+        connect(appPickerList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+            if (!item) return;
+            commitProfile(item->data(Qt::UserRole).toString());
+        });
+        connect(browseOtherApp, &QPushButton::clicked, this, [this] {
+#ifdef Q_OS_WIN
+            const auto selected = QFileDialog::getOpenFileName(
+                this, QStringLiteral("选择应用程序"), {},
+                QStringLiteral("Windows 应用程序 (*.exe);;所有文件 (*)"));
+#else
+            const auto selected = QFileDialog::getOpenFileName(
+                this, QStringLiteral("选择应用程序"), QStringLiteral("/usr/share/applications"),
+                QStringLiteral("应用程序 (*.desktop *);;所有文件 (*)"));
+#endif
+            if (selected.isEmpty()) return;
+            const QFileInfo info(selected);
+            QString key = info.fileName();
+            QString display = titleCaseBaseName(info.fileName());
+            QString remark;
+            QString iconOrPath = selected;
+#ifdef Q_OS_WIN
+            bool friendly = false;
+            resolveWindowsExeMeta(selected, {}, display, remark, friendly);
+#else
+            if (info.suffix().compare(QStringLiteral("desktop"), Qt::CaseInsensitive) == 0) {
+                const auto content = readFile(selected);
+                bool inEntry = false;
+                QString name, nameZh, comment, commentZh, generic, genericZh, icon, wmClass, exec;
+                for (const auto& rawLine : content.split('\n')) {
+                    const auto line = rawLine.trimmed();
+                    if (line.startsWith('[')) { inEntry = (line == QStringLiteral("[Desktop Entry]")); continue; }
+                    if (!inEntry || line.startsWith('#')) continue;
+                    const int eq = line.indexOf('=');
+                    if (eq <= 0) continue;
+                    const auto k = line.left(eq).trimmed();
+                    const auto v = line.mid(eq + 1).trimmed();
+                    if (k == QStringLiteral("Name[zh_CN]")) nameZh = v;
+                    else if (k == QStringLiteral("Name")) name = v;
+                    else if (k == QStringLiteral("Comment[zh_CN]")) commentZh = v;
+                    else if (k == QStringLiteral("Comment")) comment = v;
+                    else if (k == QStringLiteral("GenericName[zh_CN]")) genericZh = v;
+                    else if (k == QStringLiteral("GenericName")) generic = v;
+                    else if (k == QStringLiteral("Icon")) icon = v;
+                    else if (k == QStringLiteral("StartupWMClass")) wmClass = v;
+                    else if (k == QStringLiteral("Exec")) exec = v;
+                }
+                if (!wmClass.isEmpty()) key = wmClass;
+                else if (!exec.isEmpty()) {
+                    auto token = exec.trimmed();
+                    if (token.startsWith('"')) {
+                        const int end = token.indexOf('"', 1);
+                        token = end > 1 ? token.mid(1, end - 1) : token.mid(1);
+                    } else token = token.section(' ', 0, 0);
+                    token.replace('\\', '/');
+                    key = QFileInfo(token).completeBaseName();
+                }
+                display = !nameZh.isEmpty() ? nameZh : !name.isEmpty() ? name : titleCaseBaseName(key);
+                for (const auto& candidate : {commentZh, comment, genericZh, generic}) {
+                    if (isUsefulRemark(candidate, display)) { remark = sanitizeSingleLine(candidate); break; }
+                }
+                if (!icon.isEmpty()) iconOrPath = icon;
+            }
+#endif
+            const auto norm = loo_ui::platform::profileName(key);
+            if (!isValidProfileKey(norm)) return;
+            discoveredAppTitles_.insert(norm, display.isEmpty() ? titleCaseBaseName(norm) : display);
+            if (!remark.isEmpty()) discoveredAppRemarks_.insert(norm, remark);
+            if (!iconOrPath.isEmpty()) discoveredAppPaths_.insert(norm, iconOrPath);
+            commitProfile(norm, display, remark);
+        });
+        connect(addProfile, &QPushButton::clicked, this, [this, browseOtherApp] {
+            if (auto* current = appPickerList_->currentItem(); current && !current->isHidden()) {
+                commitProfile(current->data(Qt::UserRole).toString());
+                return;
+            }
+            const auto raw = profileName_->text().trimmed();
+            if (isValidProfileKey(raw)) {
+                commitProfile(raw);
+                return;
+            }
+            browseOtherApp->click();
+        });
+        return drawer;
+    }
     void rebuildProfiles() {
         if(!profileBar_)return;
         QStringList signature{QString::number(pages_->currentIndex()),QString::number(profile_->currentIndex()),
             QString::number(width()>=1100),QString::number(smartStack_?smartStack_->currentIndex():-1)};
-        for(int i=0;i<profile_->count();++i)signature.append(profile_->itemData(i).toString());
+        for(int i=0;i<profile_->count();++i){
+            const auto k=profile_->itemData(i).toString();
+            signature.append(k);
+            signature.append(savedAppTitles_.value(k));
+            signature.append(savedAppRemarks_.value(k));
+        }
         if(profileSignature_==signature)return;
         profileSignature_=signature;
         while(auto* item=profileBar_->takeAt(0)){if(auto* widget=item->widget()){widget->hide();widget->deleteLater();}delete item;}
@@ -2012,21 +2848,57 @@ private:
         const bool visible=pages_ && (pages_->currentIndex()==0 || pages_->currentIndex()==1);
         profileHost_->setVisible(visible);
         if(!visible)return;
-        const int count=pages_->currentIndex()==0?1:profile_->count();
+        const int count=profile_->count();
         constexpr int visibleApps=5;
-        const int selectedApp=pages_->currentIndex()==0?0:profile_->currentIndex();
+        const int selectedApp=profile_->currentIndex();
         const int first=std::clamp(selectedApp-visibleApps/2,1,std::max(1,count-visibleApps));
         for(int i=0;i<count;++i){
             if(i>0 && (i<first || i>=first+visibleApps))continue;
             const auto name=profile_->itemData(i).toString();
             auto* button=new QPushButton;
             button->setObjectName(QStringLiteral("profile_%1").arg(name));button->setFixedSize(48,48);
-            button->setToolTip(name=="global"?QStringLiteral("全局设置"):name);button->setAccessibleName(button->toolTip());
-            button->setIcon(name=="global"?glyph("global"):applicationIcon(name));button->setIconSize(QSize(30,30));
-            const bool selected=pages_->currentIndex()==0?i==0:i==profile_->currentIndex();
+            QString tip;
+            if(name=="global"){
+                tip=QStringLiteral("全局设置");
+            }else{
+                const auto displayName=effectiveTitle(name);
+                const auto displayRemark=effectiveRemark(name);
+                tip=displayRemark.isEmpty()?displayName:(displayName+QStringLiteral("\n")+displayRemark);
+            }
+            button->setToolTip(tip);button->setAccessibleName(name=="global"?QStringLiteral("全局设置"):effectiveTitle(name));
+            button->setIcon(name=="global"?glyph("global"):applicationIcon(name,discoveredAppPaths_.value(name)));button->setIconSize(QSize(30,30));
+            const bool selected=(i==profile_->currentIndex());
             if(name=="global" && selected)button->setIcon(glyph("global",QColor("#00cbbd")));
             button->setStyleSheet(QStringLiteral("QPushButton{border:0;border-radius:0;background:transparent;padding:6px 8px 8px;border-bottom:3px solid %1;}QPushButton:hover{background:#242424;}").arg(selected?"#00cbbd":"transparent"));
-            connect(button,&QPushButton::clicked,this,[this,i]{profile_->setCurrentIndex(i);rebuildProfiles();});profileBar_->addWidget(button);
+            connect(button,&QPushButton::clicked,this,[this,i]{
+                profile_->setCurrentIndex(i);
+                if(i>0 && pages_->currentIndex()==0)pages_->setCurrentIndex(1);
+                rebuildProfiles();
+            });
+            if(i>0){
+                button->setContextMenuPolicy(Qt::CustomContextMenu);
+                connect(button,&QWidget::customContextMenuRequested,this,[this,button,i,name](const QPoint& pos){
+                    QMenu menu(button);
+                    auto* editAction=menu.addAction(QStringLiteral("编辑名称与备注…"));
+                    auto* removeAction=menu.addAction(QStringLiteral("移除此应用程序配置"));
+                    auto* chosen=menu.exec(button->mapToGlobal(pos));
+                    if(chosen==editAction){
+                        openEditProfileMetaDialog(i,name);
+                    }else if(chosen==removeAction){
+                        draft_=removeConfigSection(draft_,name);
+                        savedAppTitles_.remove(name);
+                        savedAppRemarks_.remove(name);
+                        {
+                            const QSignalBlocker block(profile_);
+                            profile_->removeItem(i);
+                            profile_->setCurrentIndex(0);
+                        }
+                        setEditors(draft_);
+                        scheduleSave(true);
+                    }
+                });
+            }
+            profileBar_->addWidget(button);
         }
         if(count>visibleApps+1){
             auto* more=new QToolButton;
@@ -2035,13 +2907,20 @@ private:
             more->setPopupMode(QToolButton::InstantPopup);
             auto* menu=new QMenu(more);
             for(int i=1;i<count;++i){
-                auto* action=menu->addAction(profile_->itemText(i));
-                connect(action,&QAction::triggered,this,[this,i]{profile_->setCurrentIndex(i);});
+                const auto name=profile_->itemData(i).toString();
+                const auto displayName=effectiveTitle(name);
+                const auto displayRemark=effectiveRemark(name);
+                const auto entryText=displayRemark.isEmpty()?displayName:(displayName+QStringLiteral(" — ")+displayRemark);
+                auto* action=menu->addAction(entryText);
+                connect(action,&QAction::triggered,this,[this,i]{
+                    profile_->setCurrentIndex(i);
+                    if(pages_->currentIndex()==0)pages_->setCurrentIndex(1);
+                });
             }
             more->setMenu(menu);
             profileBar_->addWidget(more);
         }
-        if(pages_->currentIndex()==0 || pages_->currentIndex()==1 || pages_->currentIndex()==2){
+        if(pages_->currentIndex()==0 || pages_->currentIndex()==1){
             profileBar_->addSpacing(6);
             profileBar_->addWidget(verticalDivider(profileHost_));
             profileBar_->addSpacing(6);
@@ -2050,7 +2929,7 @@ private:
             if(showLabel)add->setText(add->accessibleName());
             add->setStyleSheet("QPushButton{border:1px solid transparent;border-radius:4px;background:transparent;padding:0 12px 0 8px;font-size:14px;font-weight:600;color:#fbfbfb;}QPushButton:hover{background:#333333;border-color:#777777;color:#00ead0;}");
             add->setFixedSize(showLabel?158:44,44);
-            connect(add,&QPushButton::clicked,this,[this]{profileEditor_->setVisible(!profileEditor_->isVisible());profileName_->setFocus();});profileBar_->addWidget(add);
+            connect(add,&QPushButton::clicked,this,[this]{openAddAppDrawer();});profileBar_->addWidget(add);
         }
     }
     void syncCanvases() {
@@ -2109,7 +2988,8 @@ private:
         headerInset_->setFixedWidth(0);
         if(rightDrawerHost_)rightDrawerHost_->setFixedWidth(drawerWidth());
         if(heading_ && pages_) {
-            const bool editing=(pages_->currentIndex()==0 && pointerCanvas_ && pointerCanvas_->selectedIndex()>=0) ||
+            const bool editing=addAppDrawerOpen_ ||
+                (pages_->currentIndex()==0 && pointerCanvas_ && pointerCanvas_->selectedIndex()>=0) ||
                 (pages_->currentIndex()==1 && buttonCanvas_ && buttonCanvas_->selectedIndex()>=0);
             heading_->setVisible(!editing);
         }
@@ -2253,6 +3133,7 @@ private:
 
         layout->addStretch();
         pointerCanvas_->selected=[this,drawer,title,form,dpiRow,speedRow,shiftBox](int index){
+            addAppDrawerOpen_=false;
             form->setRowVisible(speedRow,index==2);
             pointerCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("滚轮"),QStringLiteral("指针速度"),QStringLiteral("拇指滚轮")}[index]);
             form->setRowVisible(dpiRow,index==1);if(index==1)syncSpeedView();form->setRowVisible(shiftBox,index==0);form->setRowVisible(direction_,index==0);
@@ -2476,7 +3357,7 @@ private:
                 if(dialog.exec()!=QDialog::Accepted || dialog.selectedFiles().isEmpty())return;
                 const QFileInfo target(dialog.selectedFiles().first());
                 if(!target.exists() || target.isDir()!=(picker=="folder") || (picker=="app" && !target.isExecutable())){
-                    status_->setText("请选择有效的文件、文件夹或可执行程序。");return;
+                    message(QStringLiteral("请选择有效的文件、文件夹或可执行程序。"),true);return;
                 }
                 QString command="Open";
 #ifdef Q_OS_LINUX
@@ -2484,7 +3365,7 @@ private:
 #endif
                 const auto path=target.absoluteFilePath();
                 if(path.contains('\n')||path.contains('\r')||path.contains(';')||path.contains(");")){
-                    status_->setText("此路径含有动作序列分隔符，无法绑定。");return;
+                    message(QStringLiteral("此路径含有动作序列分隔符，无法绑定。"),true);return;
                 }
                 values[0]=command+"("+path+")";
             }
@@ -2513,6 +3394,7 @@ private:
             if(buttonCanvas_->selectedIndex()>=0)render(buttonCanvas_->selectedIndex(),choices->property("mode").toInt());
         });
         buttonCanvas_->selected=[this,drawer,title,form,prefixes,render,customizeBtn](int index){
+            addAppDrawerOpen_=false;
             buttonCanvas_->setSelected(index);title->setText(QStringList{QStringLiteral("中键"),QStringLiteral("顶部按钮"),QStringLiteral("拇指滚轮"),QStringLiteral("前进"),QStringLiteral("后退"),QStringLiteral("手势")}[index]);
             render(index,0);
             for(auto it=bindings_.cbegin();it!=bindings_.cend();++it)form->setRowVisible(it.value(),it.key().startsWith(prefixes[index]));
@@ -3003,12 +3885,22 @@ private:
     void setEditors(const QString& text, bool updateSteps = true) {
         loading_ = true;
         if (advanced_->toPlainText() != text) advanced_->setPlainText(text);
+        const auto sectionMeta = readSectionMeta(text);
+        savedAppTitles_.clear();
+        savedAppRemarks_.clear();
+        for (auto it = sectionMeta.cbegin(); it != sectionMeta.cend(); ++it) {
+            if (!it.value().title.isEmpty()) savedAppTitles_.insert(it.key(), it.value().title);
+            if (!it.value().note.isEmpty()) savedAppRemarks_.insert(it.key(), it.value().note);
+        }
         for (const auto& raw : text.split('\n')) {
             const auto line = raw.trimmed();
             if (!line.startsWith('[') || !line.endsWith(']')) continue;
             const auto name = line.mid(1, line.size()-2).toLower();
             if (name == QStringLiteral("hotkeys") || name == QStringLiteral("ring") || name.startsWith(QStringLiteral("ring/"))) continue;
-            if (profile_->findData(name) < 0) profile_->addItem(name, name);
+            if (profile_->findData(name) < 0) profile_->addItem(effectiveTitle(name), name);
+        }
+        for (int i = 1; i < profile_->count(); ++i) {
+            profile_->setItemText(i, effectiveTitle(profile_->itemData(i).toString()));
         }
         auto entries = globalBindings(text);
         thumbSpeed_->setValue(entries.value("thumb.speed","100").toInt());
@@ -3027,7 +3919,8 @@ private:
 
     void message(const QString& text, bool error = false) {
         status_->setText(text);
-        status_->setStyleSheet(error ? QStringLiteral("color:#ffb4a9") : QStringLiteral("color:#a5e6dd"));
+        status_->setStyleSheet(error ? QStringLiteral("color:#ffb4a9;font-size:13px;") : QStringLiteral("color:#a5e6dd;font-size:13px;"));
+        status_->setVisible(error && !text.isEmpty());
     }
 
     void submit(Task task) {
@@ -3099,8 +3992,12 @@ private:
             agent_->setText(running ? QStringLiteral("后台运行中") : QStringLiteral("后台已停止"));
             start_->setEnabled(!running);
             stop_->setEnabled(running);
-#ifdef Q_OS_LINUX
             updateTraySummary();
+#ifdef Q_OS_WIN
+            if (startOnLogin_) {
+                startOnLogin_ = false;
+                if (!running) startBackend();
+            }
 #endif
         }});
     }
@@ -3198,8 +4095,17 @@ private:
     QComboBox* logLevelCombo_{};
     QHBoxLayout* profileBar_{};
     QStringList profileSignature_;
-    QWidget *profileEditor_{},*navigation_{},*profileHost_{},*headerInset_{},*titleBar_{},*rightDrawerHost_{};
+    QWidget *addAppDrawer_{},*navigation_{},*profileHost_{},*headerInset_{},*titleBar_{},*rightDrawerHost_{};
     QStackedWidget* rightDrawerStack_{};
+    QListWidget* appPickerList_{};
+    bool addAppDrawerOpen_{false};
+    bool appsScanned_{false};
+    QList<loo_ui::platform::DiscoveredApp> cachedApps_;
+    QMap<QString, QString> discoveredAppPaths_;
+    QMap<QString, QString> discoveredAppTitles_;
+    QMap<QString, QString> discoveredAppRemarks_;
+    QMap<QString, QString> savedAppTitles_;
+    QMap<QString, QString> savedAppRemarks_;
 #ifndef Q_OS_LINUX
     loo_flow::Controller winFlow_;
 #endif
@@ -3219,6 +4125,7 @@ private:
     QPushButton *start_{}, *stop_{};
     QComboBox *profile_{}, *trigger_{};
     QLineEdit* profileName_{};
+    QLineEdit* profileNote_{};
     QKeySequenceEdit* hotkey_{};
     QFormLayout* smartForm_{};
     QLineEdit *smartName_{},*smartTag_{};
@@ -3245,15 +4152,26 @@ private:
         if (!runtime_) return;
         loo_linux::save_ui_prefs(loo_linux::ui_prefs_path_for(config_.toStdString()), prefs_);
     }
+#endif
+#ifdef Q_OS_WIN
+    bool startOnLogin_{};
+#endif
+    QSystemTrayIcon* tray_{};
+    QAction *trayStatusAction_{}, *trayReloadAction_{}, *trayStartAction_{}, *trayStopAction_{};
     void updateTraySummary() {
         if (!tray_) return;
         const QString daemonState = backendRunning_ ? QStringLiteral("后台运行中") : QStringLiteral("后台已停止");
+#ifdef Q_OS_WIN
+        const QString text = daemonState;
+#else
         const QString text = lastDeviceSummary_ + QStringLiteral(" · ") + daemonState;
+#endif
         tray_->setToolTip(QStringLiteral("logi-option-open · ") + text);
         if (trayStatusAction_) trayStatusAction_->setText(text);
         if (trayStartAction_) trayStartAction_->setEnabled(!backendRunning_);
         if (trayStopAction_) trayStopAction_->setEnabled(backendRunning_);
     }
+#ifdef Q_OS_LINUX
     void importOptionsPlusFile(const QString& source) {
         if (active_ || !tasks_.empty() || saveTimer_.isActive()) {
             message(QStringLiteral("请等待当前设置保存完成。"), true);
@@ -3450,8 +4368,6 @@ private:
     }
 
     loo_linux::UiPrefs prefs_;
-    QSystemTrayIcon* tray_{};
-    QAction *trayStatusAction_{}, *trayReloadAction_{}, *trayStartAction_{}, *trayStopAction_{};
     Toggle *closeToTrayToggle_{}, *hudNotifyToggle_{};
     loo_ui::linux_panel::CloudSyncGroup* cloudSyncGroup_{};
     loo_ui::linux_panel::PairingPage* pairingPage_{};
@@ -3689,11 +4605,20 @@ int interactionTests() {
     if(!screenshot(window,QStringLiteral("linux-config-transfer.png")))return 59;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav1")),Qt::LeftButton);
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("openAddProfile")),Qt::LeftButton);
+    auto* appPicker = window.findChild<QListWidget*>(QStringLiteral("appPickerList"));
+    if (!appPicker || appPicker->count() < 3) return 67;
+    if (!screenshot(window, QStringLiteral("preview-add-app-drawer.png"))) return 26;
     auto* profileName = window.findChild<QLineEdit*>(QStringLiteral("profileName"));
     QTest::mouseClick(profileName, Qt::LeftButton); QTest::keyClicks(profileName, "firefox");
+    auto* profileNote = window.findChild<QLineEdit*>(QStringLiteral("profileNote"));
+    if (!profileNote || !profileNote->isVisible()) return 68;
+    profileNote->setText(QStringLiteral("Browser = test"));
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("addProfile")), Qt::LeftButton);
     const auto testProfile=loo_ui::platform::profileName(QStringLiteral("firefox"));
-    if (!await([&] { return readFile(path).contains('['+testProfile+']'); })) return 13;
+    if (!await([&] {
+        const auto meta = readSectionMeta(readFile(path)).value(testProfile);
+        return !meta.title.isEmpty() && meta.note == QStringLiteral("Browser = test");
+    })) return 13;
     QTest::mouseClick(window.findChild<QPushButton*>(QStringLiteral("nav1")),Qt::LeftButton);
     auto* actions=window.findChild<QListWidget*>("actionChoices");
     auto pick=[&](QString label){
@@ -4023,12 +4948,8 @@ int main(int argc, char** argv) {
     const auto configIndex=arguments.indexOf(QStringLiteral("--config"));
     if(configIndex>=0 && configIndex+1>=arguments.size()){qCritical("--config requires a configuration path");return 2;}
     Window window(configIndex>=0?QFileInfo(arguments[configIndex+1]).absoluteFilePath():configPath());
-#ifdef Q_OS_LINUX
     window.setWindowIcon(QIcon(QStringLiteral(":/assets/project.png")));
     const bool trayMode = arguments.contains(QStringLiteral("--tray"));
     if (!trayMode || !window.enableTray(true)) window.show();
-#else
-    window.show();
-#endif
     return application.exec();
 }
