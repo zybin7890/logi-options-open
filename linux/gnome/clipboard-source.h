@@ -3,9 +3,8 @@
 #include <meta/meta-selection-source.h>
 
 G_BEGIN_DECLS
-#define LOGI_CLIPBOARD_TYPE_SOURCE (logi_clipboard_source_get_type())
-G_DECLARE_FINAL_TYPE(LogiClipboardSource, logi_clipboard_source,
-                     LOGI_CLIPBOARD, SOURCE, MetaSelectionSource)
+#define LOGI_CLIPBOARD_TYPE_SOURCE ( logi_clipboard_source_get_type () )
+G_DECLARE_FINAL_TYPE ( LogiClipboardSource, logi_clipboard_source, LOGI_CLIPBOARD, SOURCE, MetaSelectionSource )
 
 /**
  * logi_clipboard_source_new:
@@ -16,5 +15,5 @@ G_DECLARE_FINAL_TYPE(LogiClipboardSource, logi_clipboard_source,
  *
  * Returns: (transfer full): a new native selection source
  */
-LogiClipboardSource *logi_clipboard_source_new(const char *text);
+LogiClipboardSource* logi_clipboard_source_new ( const char* text );
 G_END_DECLS
