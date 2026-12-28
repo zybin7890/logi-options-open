@@ -1,4 +1,5 @@
 #pragma once
+#include "../fluent_dialog.hpp"
 
 // clang-format off
 #include "ring_visual.hpp"
@@ -709,7 +710,7 @@ inline LRESULT CALLBACK procedure ( HWND window, UINT message, WPARAM wp, LPARAM
             {
                 if ( e->thumbnail_paths[ slot ].empty () )
                 {
-                    MessageBoxW ( window, L"此图标无法读取。", L"图标", MB_OK );
+                    fluent_dialog::show ( window, L"此图标无法读取。", L"图标", MB_OK );
                     return 0;
                 }
                 e->draft.glyph = L"original-svg";
@@ -756,7 +757,12 @@ inline LRESULT CALLBACK procedure ( HWND window, UINT message, WPARAM wp, LPARAM
                 Gdiplus::Image  candidate ( path );
                 if ( error || size > 150 * 1024 || candidate.GetLastStatus () != Gdiplus::Ok )
                 {
-                    MessageBoxW ( window, L"请选择不超过 150 KB 的 PNG 或 JPEG 图像。", L"图像无法使用", MB_OK );
+                    fluent_dialog::show (
+                        window,
+                        L"请选择不超过 150 KB 的 PNG 或 JPEG 图像。",
+                        L"图像无法使用",
+                        MB_OK
+                    );
                     return 0;
                 }
                 remember ( *e );

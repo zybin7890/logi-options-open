@@ -30,6 +30,7 @@
 #include <uxtheme.h>
 #include <vector>
 // clang-format on
+#include "../fluent_dialog.hpp"
 
 namespace
 {
@@ -5326,7 +5327,7 @@ void toggle_entry ( Editor& editor, size_t index )
     {
         const auto current = config.get ( entry.trigger );
         if ( current != entry.previous && current != entry.sequence
-             && MessageBoxW (
+             && fluent_dialog::show (
                     editor.window,
                     L"触发器的动作已更改。激活此 Smart Action 并替换当前动作？",
                     L"Smart Actions",
@@ -5570,7 +5571,7 @@ void save ( Editor& editor )
     const bool enabled  = !editor.trigger.key.empty ()
                        && ( !editor.original || editor.original->trigger.key.empty () || editor.original->enabled );
     if ( enabled && !same_original && previous
-         && MessageBoxW (
+         && fluent_dialog::show (
                 editor.window,
                 L"此触发器已有动作。替换后，移除本 Smart Action 时会恢复原动作。继续？",
                 L"Smart Actions",
@@ -6811,8 +6812,12 @@ LRESULT CALLBACK window_proc ( HWND window, UINT message, WPARAM parameter, LPAR
                     export_entry ( *editor, item );
                 else if (
                     id == menu_remove_id
-                    && MessageBoxW ( window, L"移除此 Smart Action？", L"Smart Actions", MB_OKCANCEL | MB_ICONQUESTION )
-                           == IDOK
+                    && fluent_dialog::show (
+                           window,
+                           L"移除此 Smart Action？",
+                           L"Smart Actions",
+                           MB_OKCANCEL | MB_ICONQUESTION
+                       ) == IDOK
                 )
                 {
                     auto config = editor->config;
@@ -6840,7 +6845,12 @@ LRESULT CALLBACK window_proc ( HWND window, UINT message, WPARAM parameter, LPAR
                 begin ( *editor, item );
             }
             else if (
-                MessageBoxW ( window, L"移除此 Smart Action？", L"Smart Actions", MB_OKCANCEL | MB_ICONQUESTION )
+                fluent_dialog::show (
+                    window,
+                    L"移除此 Smart Action？",
+                    L"Smart Actions",
+                    MB_OKCANCEL | MB_ICONQUESTION
+                )
                 == IDOK
             )
             {
@@ -7051,7 +7061,7 @@ void show_smart_actions ( HWND owner, const std::filesystem::path& directory )
     const auto bytes = read_file ( directory / L"mappings.ini" );
     if ( !bytes )
     {
-        MessageBoxW ( owner, L"无法读取 mappings.ini。", L"Smart Actions", MB_OK | MB_ICONERROR );
+        fluent_dialog::show ( owner, L"无法读取 mappings.ini。", L"Smart Actions", MB_OK | MB_ICONERROR );
         return;
     }
     Editor editor;

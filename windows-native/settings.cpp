@@ -1,5 +1,8 @@
+// clang-format off
 #include "mouse.hpp"
 #include "remap.hpp"
+#include "../fluent_dialog.hpp"
+// clang-format on
 
 #include <filesystem>
 #include <fstream>
@@ -229,8 +232,12 @@ LRESULT CALLBACK editor_proc ( HWND window, UINT message, WPARAM parameter, LPAR
     if ( editor && message == WM_CLOSE )
     {
         if ( !SendMessageW ( editor->edit, EM_GETMODIFY, 0, 0 )
-             || MessageBoxW ( window, L"Discard unsaved changes?", L"Edit mappings", MB_OKCANCEL | MB_ICONQUESTION )
-                    == IDOK )
+             || fluent_dialog::show (
+                    window,
+                    L"Discard unsaved changes?",
+                    L"Edit mappings",
+                    MB_OKCANCEL | MB_ICONQUESTION
+                ) == IDOK )
             DestroyWindow ( window );
         return 0;
     }
@@ -242,7 +249,7 @@ void edit_mappings ( HWND parent, const std::filesystem::path& path )
     const auto original = read_file ( path );
     if ( !original )
     {
-        MessageBoxW ( parent, L"Could not read mappings.ini.", L"Edit mappings", MB_OK | MB_ICONERROR );
+        fluent_dialog::show ( parent, L"Could not read mappings.ini.", L"Edit mappings", MB_OK | MB_ICONERROR );
         return;
     }
     auto         initial = widen ( original->starts_with ( "\xEF\xBB\xBF" ) ? original->substr ( 3 ) : *original );

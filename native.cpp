@@ -27,6 +27,7 @@
 #include <span>
 #include <thread>
 // clang-format on
+#include "fluent_dialog.hpp"
 
 namespace
 {
@@ -2852,7 +2853,7 @@ void click ( App& app, int id )
         break;
     case delete_profile:
         if ( app.selected != L"global"
-             && MessageBoxW ( app.window, L"移除当前应用的按键方案？", L"应用方案", MB_YESNO | MB_ICONQUESTION )
+             && fluent_dialog::show ( app.window, L"移除当前应用的按键方案？", L"应用方案", MB_YESNO | MB_ICONQUESTION )
                     == IDYES
              && save ( app, change_section ( app.source, app.selected, {}, true ) ) )
             render ( app );

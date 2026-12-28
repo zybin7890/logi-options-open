@@ -18,6 +18,7 @@
 #include <uxtheme.h>
 #include <vector>
 // clang-format on
+#include "fluent_dialog.hpp"
 
 namespace
 {
@@ -1783,7 +1784,7 @@ void save ( Editor& editor )
         restore ( config, *editor.original );
     const auto previous = config.get ( editor.trigger );
     if ( !same_original && previous
-         && MessageBoxW (
+         && fluent_dialog::show (
                 editor.window,
                 L"此触发器已有动作。替换后，移除本 Smart Action 时会恢复原动作。继续？",
                 L"Smart Actions",
@@ -2136,7 +2137,12 @@ LRESULT CALLBACK window_proc ( HWND window, UINT message, WPARAM parameter, LPAR
                 begin ( *editor, item );
             }
             else if (
-                MessageBoxW ( window, L"移除此 Smart Action？", L"Smart Actions", MB_OKCANCEL | MB_ICONQUESTION )
+                fluent_dialog::show (
+                    window,
+                    L"移除此 Smart Action？",
+                    L"Smart Actions",
+                    MB_OKCANCEL | MB_ICONQUESTION
+                )
                 == IDOK
             )
             {
@@ -2293,7 +2299,7 @@ void show_smart_actions ( HWND owner, const std::filesystem::path& directory )
     const auto bytes = read_file ( directory / L"mappings.ini" );
     if ( !bytes )
     {
-        MessageBoxW ( owner, L"无法读取 mappings.ini。", L"Smart Actions", MB_OK | MB_ICONERROR );
+        fluent_dialog::show ( owner, L"无法读取 mappings.ini。", L"Smart Actions", MB_OK | MB_ICONERROR );
         return;
     }
     Editor editor;

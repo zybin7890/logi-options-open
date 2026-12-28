@@ -1,4 +1,6 @@
 #pragma once
+#include "fluent_dialog.hpp"
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -73,7 +75,7 @@ inline bool show_first_run_notice ()
                           L"点击“确定”表示已了解并继续；点击“取消”退出，不接管鼠标。此提示不会登录账号或发送数据。\n\n"
                           L"Independent third-party project, not affiliated with Logitech. Immature experimental "
                           L"software; no warranty. OK acknowledges and continues; Cancel exits.";
-    if ( MessageBoxW (
+    if ( fluent_dialog::show (
              nullptr,
              text,
              L"Logi Options Open — 首次使用须知 / First use",
@@ -83,7 +85,7 @@ inline bool show_first_run_notice ()
         return false;
     if ( accept_notice () )
         return true;
-    MessageBoxW (
+    fluent_dialog::show (
         nullptr,
         L"无法保存已阅读状态，本次不会接管鼠标。请检查用户配置目录的写入权限。",
         L"Logi Options Open",

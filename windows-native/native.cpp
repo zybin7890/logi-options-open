@@ -5278,6 +5278,7 @@ void ring_edit_icon ( App& app )
         ring_save_source ( app, ring_metadata::write ( app.source, settings ) );
     }
 }
+#include "../fluent_dialog.hpp"
 #include "native_cloud_ui.hpp"
 
 void transfer_config ( App& app, bool importing )
@@ -7348,7 +7349,7 @@ void click ( App& app, int id )
         break;
     case delete_profile:
         if ( app.selected != L"global"
-             && MessageBoxW ( app.window, L"移除当前应用的按键方案？", L"应用方案", MB_YESNO | MB_ICONQUESTION )
+             && fluent_dialog::show ( app.window, L"移除当前应用的按键方案？", L"应用方案", MB_YESNO | MB_ICONQUESTION )
                     == IDYES
              && save ( app, change_section ( app.source, app.selected, {}, true ) ) )
             render ( app );
@@ -7478,7 +7479,7 @@ void click ( App& app, int id )
         break;
     }
     case settings_reset_defaults:
-        if ( MessageBoxW (
+        if ( fluent_dialog::show (
                  app.window,
                  L"将外观、通知与 Flow 偏好及基础默认配置恢复为出厂默认值？",
                  L"恢复默认设置",
@@ -7536,7 +7537,7 @@ void click ( App& app, int id )
         if ( snap.smartshift_sensitivity )
             summary += L"，SmartShift " + std::to_wstring ( *snap.smartshift_sensitivity ) + L"%";
         summary += L"）。\n\n是否应用这些主题、滚轮、SmartShift 与 DPI 偏好到当前 LogiNative？";
-        if ( MessageBoxW ( app.window, summary.c_str (), L"导入原版 Options+ 配置", MB_YESNO | MB_ICONQUESTION )
+        if ( fluent_dialog::show ( app.window, summary.c_str (), L"导入原版 Options+ 配置", MB_YESNO | MB_ICONQUESTION )
              == IDYES )
         {
             if ( snap.use_system_theme )
