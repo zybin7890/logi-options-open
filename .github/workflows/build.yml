@@ -69,6 +69,44 @@ jobs:
         with:
           name: logi-options-open-linux-x64
           path: build/logi-options-open-*.tar.gz
+  debian:
+    name: Debian 13 amd64 package
+    runs-on: ubuntu-24.04
+    container: debian:13
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install Debian build and test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential cmake ninja-build pkg-config dpkg-dev python3 \
+            qt6-base-dev qt6-qpa-plugins libgl1-mesa-dev libhidapi-dev libglib2.0-dev \
+            libx11-dev libxtst-dev libwayland-dev desktop-file-utils xvfb xauth
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and install the Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash linux/packaging/build_deb.sh "$PWD/build" "$PWD/build"
+          set -- ./build/logi-options-open_*_amd64.deb
+          test "$#" -eq 1
+          apt-get install -y --no-install-recommends --no-remove "$1"
+          version=$(dpkg-deb -f "$1" Version)
+          test "$(dpkg-query -W -f='${Version}' logi-options-open)" = "$version"
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          test "$(/usr/bin/logi-options-open --version)" = "logi-options-open $version"
+          test "$(/usr/bin/logi-cli --version)" = "logi-cli $version (Linux)"
+          /usr/bin/logi-cli check-config /usr/share/logi-options-open/default-linux.ini
+          desktop-file-validate /usr/share/applications/logi-options-open.desktop
+          xvfb-run -a /usr/bin/logi-options-open --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: loginative-debian13-amd64
+          path: build/logi-options-open_*_amd64.deb
+          if-no-files-found: error
   wayland:
     runs-on: ubuntu-24.04
     strategy:

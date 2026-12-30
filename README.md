@@ -65,7 +65,9 @@ Windows 设备验证来自本项目开发过程；不意味着所有 Logitech �
 
 ## Linux
 
-可通过 `bash linux/packaging/build_deb.sh` 构建 Ubuntu/Debian `amd64` `.deb` 安装包（安装 `/usr/bin/logi-options-open`、`/usr/bin/logi-cli`、`/usr/bin/logi-kde-provider`、udev 规则、systemd 用户服务及桌面入口），也可参考下述源码构建步骤。
+在 [GitHub Actions](https://github.com/zybin7890/logi-options-open/actions/workflows/build.yml) 选择与系统匹配的包。Debian 13 amd64 使用 `loginative-debian13-amd64`，Ubuntu 24.04 amd64 使用 `loginative-linux-deb`。两者的 Qt 依赖包名不同，不能混用。解压下载的压缩包，在解压目录运行 `sudo apt install ./logi-options-open_0.2.1_amd64.deb`。
+
+也可在目标发行版运行 `bash linux/packaging/build_deb.sh` 构建 `.deb`。安装内容包括 `/usr/bin/logi-options-open`、`/usr/bin/logi-cli`、`/usr/bin/logi-kde-provider`、udev 规则、systemd 用户服务及桌面入口。
 
 - **系统托盘与 HUD 通知**：使用 `logi-options-open --tray` 启动到托盘（无系统托盘环境自动降级为正常窗口）；设置页提供“关闭窗口时最小化到系统托盘”与“桌面 HUD 通知”开关（持久化至 `ui-settings.ini`），DPI、SmartShift/逐行模式、配置/主机切换及低电量均通过 `org.freedesktop.Notifications` 发送通知。
 - **原版 Options+ 导入**：设置页点击“导入 Options+”或运行 `logi-cli import-options-plus <settings.db|settings.json>`，可解析指针 DPI、高分辨率传感器、滚轮方向与平滑度、SmartShift 模式/灵敏度及拇指滚轮方向并写入 `mappings.ini`。
