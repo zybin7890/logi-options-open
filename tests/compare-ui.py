@@ -16,15 +16,16 @@ FIELDS = ["startup", "first_open", "reopen", "search", "bind", "bind_to_file"]
 
 
 def instrument(app):
-    markers = {
-        "int main(int argc, char** argv) {": "benchmarkClock.start();",
-        "int interactionTests() {": PROBE,
-    }
-    for marker, code in markers.items():
-        if app.count(marker) != 1:
-            raise RuntimeError(f"Cannot instrument {marker}")
-        prefix = "static QElapsedTimer benchmarkClock;\n" if code == PROBE else ""
-        app = app.replace(marker, prefix + marker + "\n" + code + "\n")
+    # The baseline and current sources use different spacing and brace styles.
+    for name, prefix, code in (
+        ("main", "", "benchmarkClock.start();"),
+        ("interactionTests", "static QElapsedTimer benchmarkClock;\n", PROBE),
+    ):
+        definition = r"^[ \t]*int\s+" + name + r"\s*\([^(){};]*\)\s*\{"
+        app, count = re.subn(definition, lambda m: prefix + m[0] + "\n" + code + "\n",
+                             app, flags=re.MULTILINE)
+        if count != 1:
+            raise RuntimeError(f"Expected one definition of {name}, found {count}")
     return app
 
 
