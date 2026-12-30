@@ -45,6 +45,7 @@ install -m 0644 "$repo_root/assets/project.png" \
     "$stage/usr/share/icons/hicolor/256x256/apps/logi-options-open.png"
 
 install -d "$stage/usr/share/doc/$pkg"
+install -m 0644 "$repo_root/LICENSE" "$stage/usr/share/doc/$pkg/LICENSE"
 install -m 0644 "$repo_root/README.md" "$stage/usr/share/doc/$pkg/README.md"
 install -m 0644 "$repo_root/THIRD_PARTY.md" "$stage/usr/share/doc/$pkg/THIRD_PARTY.md"
 install -m 0644 "$repo_root/linux/README.md" "$stage/usr/share/doc/$pkg/README.linux.md"
@@ -57,20 +58,8 @@ Source: https://github.com/zybin7890/logi-options-open
 
 Files: *
 Copyright: 2026 Logi Options Open contributors
-License: AGPL-3.0-or-later
- This program is free software: you can redistribute it and/or modify
- it under the terms of the GNU Affero General Public License as published by
- the Free Software Foundation, either version 3 of the License, or
- (at your option) any later version.
- .
- This program is distributed in the hope that it will be useful,
- but WITHOUT ANY WARRANTY; without even the implied warranty of
- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- GNU Affero General Public License for more details.
- .
- On Debian systems, the full text of the GNU Affero General Public License
- version 3 can be found in '/usr/share/common-licenses/AGPL-3' or in the
- upstream LICENSE file.
+License: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
+ See /usr/share/doc/logi-options-open/LICENSE for the full terms.
 EOF
 chmod 0644 "$stage/usr/share/doc/$pkg/copyright"
 

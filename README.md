@@ -4,9 +4,9 @@
 
 [下载 LogiNative 0.2.1 · Windows x64 原生版](https://github.com/zybin7890/logi-options-open/releases/download/windows-native-v0.2.1/LogiNative-0.2.1-Windows-x64.zip) · [版本和升级说明](windows-native/README.md)
 
-> **声明：本项目为独立第三方实验性开源软件，不是 Logitech / 罗技官方软件，尚不成熟，目前仅提供 MX Master 3S（Master 系列）基础功能；无账号、广告、营销与遥测，不提供任何担保。**
+> **声明：本项目为独立第三方实验性软件，不是 Logitech / 罗技官方软件，尚不成熟，目前仅提供 MX Master 3S（Master 系列）基础功能；无账号、广告、营销与遥测，不提供任何担保。**
 
-最新 Windows 纯 Win32 / C++26 版本见 [windows-native](windows-native/README.md)（139 项离线与环回单测通过，仓库开源协议已切换为 `AGPL-3.0-or-later`），包含独立构建入口、连续媒体手势、Flow 跨屏发现与剪贴板、Bolt/蓝牙配对、OSD 通知、`.lp5`/`.lp4` 动作环备份、系统托盘（`--tray`）、原版 `settings.db` 一键导入及中英双语界面。Linux 使用 Qt 6 原生界面，提供 GNOME 和 KDE Wayland 桥接。
+最新 Windows 纯 Win32 / C++26 版本见 [windows-native](windows-native/README.md)（139 项离线与环回单测通过），包含独立构建入口、连续媒体手势、Flow 跨屏发现与剪贴板、Bolt/蓝牙配对、OSD 通知、`.lp5`/`.lp4` 动作环备份、系统托盘（`--tray`）、原版 `settings.db` 一键导入及中英双语界面。Linux 使用 Qt 6 原生界面，提供 GNOME 和 KDE Wayland 桥接。
 
 **独立第三方、实验性、尚不成熟。与 Logitech / 罗技无隶属关系，未获其认可或支持。**
 
@@ -148,6 +148,12 @@ CI 分别构建 Windows 和 Linux。Linux 验收包括 Xvfb/Openbox 下的真实
 
 ## 资源与许可
 
-代码与本项目原创示意图以 GNU Affero General Public License v3.0（`AGPL-3.0-or-later`）许可开源，见 [LICENSE](LICENSE)。鼠标示意图、应用占位图标可通过 `python3 tools/generate-assets.py` 重建。没有分发原版 Options+ 可执行文件、图片、专有字体、反编译文件、个人配置或访问凭据。依赖和商标说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+鼠标示意图、应用占位图标可通过 `python3 tools/generate-assets.py` 重建。没有分发原版 Options+ 可执行文件、图片、专有字体、反编译文件、个人配置或访问凭据。依赖和商标说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
 **Independent third-party project. Not affiliated with Logitech. Immature experimental software; no warranty. Windows device validation and Linux software-only validation are distinct.**
+
+自有部分适用[自定义许可](LICENSE)，以 **AGPL-3.0-or-later** 为基础。**禁止商用，禁止用 Rust 改写或移植全部或部分内容。** 分发修改版须保留相同条款，分发二进制须按许可提供对应源码。通过网络提供修改版时，须向远程用户提供免费的对应源码下载。
+
+Claude 相关限制参照 [MITNC-1.0 第 2 节](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE#L23-L79)。Anthropic、其关联方及为其利益运行的 Claude 等系统不获授权。独立用户在遵守其余条款、用途与 Anthropic 无关时可自选工具。Anthropic 不因此获得留存、训练或评测权。
+
+本许可覆盖原创代码和原创示意图。第三方内容沿用各自许可。此前版本已经授予的权利不变。
